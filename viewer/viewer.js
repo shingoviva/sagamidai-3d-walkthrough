@@ -27,6 +27,8 @@ const floorTargets = [];
 const stairTargets = [];
 const picker = new THREE.Raycaster();
 const map = document.querySelector('#map');
+const mapPanel = document.querySelector('#map-panel');
+const mapToggle = document.querySelector('#map-toggle');
 const plan = new Image();
 const sourcePlan = 'https://www.arthousing.net/sys/ielove/upload/52193_2.jpg';
 const hosted = location.protocol === 'https:' || location.protocol === 'http:';
@@ -39,7 +41,7 @@ let autoStair = null;
 let pinching = false;
 
 const rooms = [
-  [['玄関',24,239,0],['リビング・ダイニング',94,161,2.91],['キッチン',61,89,0],
+  [['玄関',24,239,0],['リビング・ダイニング',94,161,3.02],['キッチン',61,89,0],
    ['洗面脱衣室',70,42,0],['浴室',31,47,0.61],['階段下',133,145,0],['トイレ',108,44,0]],
   [['洋室 約6.8帖',40,174,2.88],['和室 約7帖',46,70,0.9],['ホール',109,72,-1],
    ['洋室 約5.3帖',112,223,2.5],['階段下',133,147,0],['バルコニー',56,267,3.14],['トイレ',132,29,0]],
@@ -48,7 +50,7 @@ const rooms = [
 ];
 
 function material(color, options = {}) {
-  return new THREE.MeshStandardMaterial({color, roughness: 0.8, ...options});
+  return new THREE.MeshStandardMaterial({color, roughness: 0.8, envMapIntensity:0.27, ...options});
 }
 
 function woodTexture() {
@@ -120,8 +122,9 @@ const roomPatches=[
 ];
 const indirectStrength={value:1};
 const indirectTint={value:new THREE.Color('#ffe1be')};
-const plaster = grain([231,227,222],16,true);
-const plasterRelief = grain([127,127,127],25,true);
+const plaster = grain([237,234,229],9);
+const plasterRelief = grain([127,127,127],28);
+plasterRelief.colorSpace=THREE.NoColorSpace;
 
 function roomShading(mat, baseboard = false) {
   mat.onBeforeCompile=shader=>{
@@ -147,12 +150,12 @@ vec2 roomLight(vec2 p, float level, vec4 bounds, vec2 lightCenter, float roomLev
 #include <color_fragment>
 float wallY=mod(vHousePosition.y+0.0001,2.7);
 float board=(1.0-smoothstep(0.066,0.073,wallY))*smoothstep(0.002,0.006,wallY);
-vec3 woodEdge=vec3(0.115,0.066,0.042)*(0.88+0.12*sin(wallY*155.0));
+vec3 woodEdge=vec3(0.365,0.238,0.157)*(0.92+0.08*sin(wallY*155.0));
 diffuseColor.rgb=mix(diffuseColor.rgb,woodEdge,board);
 float crown=smoothstep(2.389,2.395,wallY)*(1.0-smoothstep(2.427,2.431,wallY));
-diffuseColor.rgb=mix(diffuseColor.rgb,woodEdge,crown);
-float plasterCloud=sin(vHousePosition.x*6.7+sin(vHousePosition.z*9.0))*sin(wallY*11.0+vHousePosition.z*4.0);
-diffuseColor.rgb*=1.0+plasterCloud*0.032*(1.0-board);
+diffuseColor.rgb=mix(diffuseColor.rgb,woodEdge*0.31,crown);
+float plasterCloud=sin(vHousePosition.x*4.1+sin(vHousePosition.z*7.0))*sin(wallY*7.0+vHousePosition.z*3.0);
+diffuseColor.rgb*=1.0+plasterCloud*0.016*(1.0-board);
 `);
     const n=value=>Number(value).toFixed(3);
     const patches=roomPatches.map(([f,a,b,c,d,x,z,power])=>
@@ -174,8 +177,8 @@ outgoingLight=outgoingLight*occlusion+diffuseColor.rgb*houseTint*indirect*0.47;
 
 const timber = woodTexture();
 const mats = {
-  wall:material('#ffffff',{map:plaster,bumpMap:plasterRelief,bumpScale:0.012,side:THREE.DoubleSide}), ceiling:material('#f7f3ea',{side:THREE.DoubleSide}), trim:material('#4b352c'),
-  frame:material('#272526',{metalness:0.25}), wood:material('#e1bc97',{map:timber,roughness:0.53}),
+  wall:material('#ffffff',{map:plaster,bumpMap:plasterRelief,bumpScale:0.0034,side:THREE.DoubleSide}), ceiling:material('#f7f3ea',{side:THREE.DoubleSide}), trim:material('#4b352c'),
+  frame:material('#272526',{metalness:0.25}), wood:material('#e1c2a1',{map:timber,roughness:0.58,envMapIntensity:0.34}),
   tile:material('#ffffff',{map:grain([181,174,166],15)}), outside:material('#aeb3b1'), tatami:material('#ffffff',{map:grain([162,160,121],23,true)}),
   tatamiEdge:material('#444e3c'), exterior:material('#e2ded5'), roof:material('#434b50'),
   white:material('#fffdf9'), cabinet:material('#504943'), fabric:material('#99928a'),
@@ -198,7 +201,7 @@ function box(x1, z1, x2, z2, y1, y2, mat, casts = true) {
     const repeats = [[depth,y2-y1],[depth,y2-y1],[width,depth],[width,depth],[width,y2-y1],[width,y2-y1]];
     for (let face=0;face<6;face++) {
       const [u,v]=repeats[face];
-      const proportions=mat===mats.wood ? [0.85,2.4] : [0.44,0.44];
+      const proportions=mat===mats.wood ? [0.85,2.4] : mat===mats.wall ? [0.235,0.235] : [0.44,0.44];
       for (let i=face*4;i<face*4+4;i++) uv.setXY(i,uv.getX(i)*u/proportions[0],uv.getY(i)*v/proportions[1]);
     }
   }
@@ -228,11 +231,13 @@ function glazing(f,dir,fixed,a,b,sill,head,kind) {
   const mat = kind === 'shoji' ? mats.trim : mats.frame;
   wallSpan(dir,fixed,a-0.22,b+0.22,base+sill-0.018,base+sill+0.048,mat,4.1);
   wallSpan(dir,fixed,a-0.22,b+0.22,base+head-0.05,base+head+0.018,mat,4.1);
-  const spacing = kind === 'shoji' ? 8 : (b-a)/2;
+  const balconyBank=f===2&&dir==='h'&&fixed===191;
+  const spacing = kind === 'shoji' ? 8 : (b-a)/(balconyBank?4:2);
   for (let pos = a; pos < b-1; pos += spacing) wallSpan(dir,fixed,pos,pos+1,base+sill,base+head,mat,3.3);
   wallSpan(dir,fixed,b-1,b,base+sill,base+head,mat,3.3);
-  if (kind === 'clear' && sill < 0.12 && f===0) {
-    wallSpan(dir,fixed,a+1,b-1,base+1.7,base+1.727,mat,3.45);
+  if (kind === 'clear' && sill < 0.12 && (f===0||balconyBank)) {
+    wallSpan(dir,fixed,a+1,b-1,base+0.72,base+0.754,mat,3.45);
+    if (f===0&&dir==='h') wallSpan(dir,fixed,a+1,b-1,base+1.70,base+1.727,mat,3.45);
   }
   if (kind === 'shoji') {
     for (let level = sill+0.25; level < head; level+=0.25) wallSpan(dir,fixed,a,b,base+level,base+level+0.023,mat,3.4);
@@ -335,18 +340,37 @@ box(117.5,191,119.8,211,2*rise+0.46,2*rise+0.493,mats.frame);
 
 // Fittings and finishes observed in the listing photos.
 box(0,0,146,191,3*rise,3*rise+0.15,mats.roof);
-box(1,112,65,132,0,0.86,mats.cabinet);
-box(0,111,67,133,0.86,0.91,mats.white);
-box(4,114,26,129,0.911,0.928,mats.frame);
-box(34,114,58,130,0.911,0.926,mats.outside);
-box(52,116,54,118,0.92,1.15,mats.frame);
-box(3,64,31,78,0,0.86,mats.cabinet);
-box(35,64,61,78,0,2.08,mats.cabinet);
+const cabinetStone=material('#ffffff',{map:grain([126,124,119],28),roughness:0.64});
+const worktop=material('#f4f3ee',{roughness:0.40,envMapIntensity:0.4});
+const hood=material('#d4d6d4',{roughness:0.38,metalness:0.28,envMapIntensity:0.50});
+box(1,112,65,132,0.038,0.86,cabinetStone);
+box(0.75,111.4,66.5,133.4,0.86,0.9,worktop);
+box(4,114,26,129,0.905,0.925,mats.frame);
+box(34,114,58,130,0.903,0.914,hood);
+box(52,116,54,118,0.918,1.105,hood);
+box(51.6,115.1,54.35,118.8,1.10,1.122,hood);
+box(3,64,62,78,0.038,0.83,cabinetStone);
+box(2.5,63.8,62.7,79,0.83,0.873,worktop);
+box(3,64,62,75.5,1.85,2.41,cabinetStone);
+box(3,111,30,128,1.61,1.74,hood);
+box(7,111.4,25,120,1.743,2.415,hood);
+for (const y of [0.31,0.57]) {
+  box(4,78.03,61,78.31,y,y+0.016,mats.frame);
+  box(3,111.62,64,111.96,y,y+0.016,mats.frame);
+}
+for (const x of [19,37,53]) {
+  box(x,78.08,x+0.30,78.31,0.042,0.83,mats.frame);
+  box(x,75.55,x+0.27,75.72,1.86,2.4,mats.frame);
+}
+const ceilingLight=material('#f8f7f0',{emissive:'#d8d4c8',emissiveIntensity:0.36});
+for (const [x,z] of [[48,165],[105,221],[48,88]]) {
+  box(x-2,z-2,x+2,z+2,2.36,2.424,ceilingLight);
+}
 box(1,198,11,233,0.14,0.98,mats.wood);
 const walnut=material('#5a3b2c',{map:timber,roughness:0.63});
 const closetBack=material('#ece7dd');
-const porcelain=material('#faf8f2',{roughness:0.28});
-const metal=material('#c9ccca',{metalness:0.68,roughness:0.32});
+const porcelain=material('#faf8f2',{roughness:0.24,envMapIntensity:0.42});
+const metal=material('#c9ccca',{metalness:0.68,roughness:0.29,envMapIntensity:0.58});
 const bathAccent=material('#ffffff',{map:grain([91,88,85],30,true),roughness:0.42});
 const mirror=material('#b6c0ba',{metalness:0.28,roughness:0.19});
 const doorWood=material('#49362a',{map:timber,roughness:0.58});
@@ -382,7 +406,8 @@ function doorway(f,dir,at,a,b,hinge,finish,leaf=true) {
     panel(-span/2+0.65,1.3,0.027,1.99,doorWood);
     panel(span/2-0.65,1.3,0.027,1.99,doorWood);
     panel(0,span-2.6,0.12,1.94,mats.frost,0.42);
-    for (const h of [0.03,0.48,0.95,1.42,1.93]) panel(0,span-2.6,h,h+0.065,doorWood);
+    panel(0,1.2,0.085,1.95,doorWood);
+    for (const h of [0.03,0.38,0.775,1.17,1.565,1.93]) panel(0,span-2.6,h,h+0.051,doorWood);
   } else {
     panel(0,span,0.025,1.99,finish==='bath'?porcelain:doorWood);
   }
@@ -473,41 +498,15 @@ for (const [f,x,z] of [[0,111,7],[1,133,7]]) {
 }
 for (const x of [2,25,48,70]) box(x,1,x+0.65,108,rise+0.001,rise+0.008,mats.tatamiEdge,false);
 for (const [a,b,z] of [[2,25,54],[25,48,36],[48,70,72]]) box(a,z,b,z+0.75,rise+0.001,rise+0.008,mats.tatamiEdge,false);
-const linen = material('#ffffff',{map:grain([185,178,168],25,true)});
-const cushion = material('#a79d91');
-const rug = material('#ffffff',{map:grain([208,197,179],37,true)});
-const paleWood = material('#bd9469');
-
-box(46,197,82,245,0.004,0.019,rug,false).userData.targetFloor=0;
-box(48,203,66,240,0.09,0.30,mats.fabric);
-box(48.04,203.1,53,239.9,0.25,0.78,cushion);
-box(49,203.17,66,208,0.27,0.59,cushion);
-box(49,235,66,239.8,0.27,0.59,cushion);
-for (const z of [208,221.5]) box(53, z, 65, z+13, 0.29, 0.41, linen);
-
-function cylinder(x,z,bottom,top,radius,mat,radiusTop=radius) {
-  const mesh=new THREE.Mesh(new THREE.CylinderGeometry(radiusTop,radius,top-bottom,28),mat);
-  mesh.position.set(x*unit,(bottom+top)/2,z*unit);
-  mesh.castShadow=true;
-  mesh.receiveShadow=true;
-  scene.add(mesh);
+// Movable items carry their own footprint so they can be placed later
+// without modifying walls, navigation geometry or built-in fixtures.
+for (const item of house.furniture) {
+  const {floor:f,footprint,height,color}=item;
+  const base=f*rise;
+  box(...footprint,base,base+height,material(color));
+  collisions[f].push(footprint);
 }
 
-cylinder(75,221,0.29,0.34,0.28,paleWood);
-cylinder(75,221,0.02,0.3,0.045,mats.trim);
-cylinder(107,217,0.71,0.75,0.38,paleWood);
-cylinder(107,217,0.02,0.71,0.064,mats.trim);
-cylinder(107,217,0.012,0.042,0.25,mats.trim);
-for (const x of [90,124]) {
-  box(x-4,212,x+4,222,0.39,0.44,paleWood);
-  const back=x<107?x-5:x+4;
-  box(back,212,back+1,222,0.39,0.81,paleWood);
-  for (const dx of [-3,3]) {
-    for (const z of [213,220]) box(x+dx-0.5,z-0.5,x+dx+0.5,z+0.5,0,0.4,paleWood);
-  }
-}
-cylinder(107,217,1.81,2.02,0.205,material('#e5d4ad',{emissive:'#b07c34',emissiveIntensity:0.23}),0.15);
-cylinder(107,217,2.02,2.43,0.009,mats.trim);
 box(-7,255,153,259,2.21,2.34,mats.roof);
 box(-7,259,153,267,2.15,2.25,mats.roof);
 box(-280,-310,430,535,-0.38,-0.24,material('#9b9d8e'),false);
@@ -516,7 +515,7 @@ box(-12,356,153,405,-0.251,-0.223,material('#757a7c'),false);
 
 const lightStates = {
   morning: [-24,17,23,'#fff0d6',2.75,'#c4dcf4',1.28,0.48],
-  noon: [0,21,26,'#fff3dc',3.0,'#c8e1f9',1.32,0.47],
+  noon: [0,21,26,'#fff4e4',2.65,'#d4e5f6',1.30,0.43],
   late: [29,11,11,'#ffce97',2.6,'#c6d7ef',1.14,0.46],
   cloud: [-9,23,22,'#d4e1f3',0.24,'#d1deec',1.62,0.51]
 };
@@ -565,7 +564,6 @@ function blocked(f,x,z) {
   if (x<2 || x>144 || z<2 || z>maxZ) return true;
   if (f===0 && z>257 && x>48) return true;
   if (f===1 && x>=97 && x<121 && z>82 && z<135) return true;
-  if (f===0 && ((x>46&&x<67&&z>201&&z<242)||(x>98&&x<116&&z>208&&z<226))) return true;
   return collisions[f].some(([a,b,c,d]) => x+radius>a && x-radius<c && z+radius>b && z-radius<d);
 }
 
@@ -821,6 +819,11 @@ function tapMap(event) {
 function installControls() {
   const canvas=renderer.domElement;
   map.addEventListener('click',tapMap);
+  mapToggle.addEventListener('click',()=>{
+    mapPanel.hidden=!mapPanel.hidden;
+    mapToggle.setAttribute('aria-expanded',String(!mapPanel.hidden));
+    if (!mapPanel.hidden) drawMap();
+  });
   canvas.setAttribute('aria-label','床タップで移動、ドラッグで見回し、ピンチで画角を変更');
   canvas.addEventListener('pointerdown',event=>{
     if (event.button>0 && event.pointerType==='mouse') return;
@@ -840,8 +843,8 @@ function installControls() {
     } else if (!pinching) {
       if (Math.hypot(event.clientX-finger.startX,event.clientY-finger.startY)>6) finger.moved=true;
       if (finger.moved) {
-        yaw-=(event.clientX-finger.x)*0.0042;
-        pitch=THREE.MathUtils.clamp(pitch-(event.clientY-finger.y)*0.0042,-1.43,1.43);
+        yaw+=(event.clientX-finger.x)*0.0042;
+        pitch=THREE.MathUtils.clamp(pitch+(event.clientY-finger.y)*0.0042,-1.43,1.43);
         camera.rotation.set(pitch,yaw,0);
       }
     }
@@ -890,12 +893,37 @@ function installControls() {
   document.querySelector('#light').addEventListener('change',event=>{setLight(event.target.value); event.target.blur();});
 }
 
+function daylightReflections() {
+  const sky=document.createElement('canvas');
+  sky.width=256;
+  sky.height=128;
+  const ctx=sky.getContext('2d');
+  const base=ctx.createLinearGradient(0,0,0,128);
+  base.addColorStop(0,'#7b9fbc');
+  base.addColorStop(0.45,'#b1c1c8');
+  base.addColorStop(0.52,'#d6d2c2');
+  base.addColorStop(0.65,'#877b6d');
+  base.addColorStop(1,'#554e46');
+  ctx.fillStyle=base;
+  ctx.fillRect(0,0,256,128);
+  const diffuse=ctx.createRadialGradient(184,45,4,184,45,46);
+  diffuse.addColorStop(0,'#f4ece2');
+  diffuse.addColorStop(1,'#f4ece200');
+  ctx.fillStyle=diffuse;
+  ctx.fillRect(0,0,256,128);
+  const texture=new THREE.CanvasTexture(sky);
+  texture.colorSpace=THREE.SRGBColorSpace;
+  texture.mapping=THREE.EquirectangularReflectionMapping;
+  return texture;
+}
+
 function start() {
   renderer=new THREE.WebGLRenderer({antialias:true});
   renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.65));
   renderer.outputColorSpace=THREE.SRGBColorSpace;
+  scene.environment=daylightReflections();
   renderer.toneMapping=THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure=1.15;
+  renderer.toneMappingExposure=1.10;
   renderer.shadowMap.enabled=true;
   renderer.shadowMap.type=THREE.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate=false;
@@ -916,20 +944,27 @@ function start() {
     camera.aspect=view.clientWidth/view.clientHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(view.clientWidth,view.clientHeight,false);
+    renderer.shadowMap.needsUpdate=true;
   };
   window.addEventListener('resize',resize);
   resize();
   installControls();
   setLight('noon');
   go(0,1);
+  if (view.clientWidth<660) setFov(77);
   let last=performance.now();
+  let previousFrame="";
   renderer.setAnimationLoop(now=>{
     const dt=Math.min((now-last)/1000,0.04);
     if (route.length||autoStair) followRoute(dt); else move(dt);
-    drawMap();
+    if (!mapPanel.hidden) drawMap();
     last=now;
-    renderer.render(scene,camera);
-    view.dataset.ready='true';
+    const frame=[camera.position.x,camera.position.y,camera.position.z,yaw,pitch,camera.fov,camera.aspect].join(',');
+    if (frame!==previousFrame || renderer.shadowMap.needsUpdate) {
+      renderer.render(scene,camera);
+      previousFrame=frame;
+      view.dataset.ready='true';
+    }
   });
 }
 
