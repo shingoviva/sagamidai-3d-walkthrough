@@ -4,7 +4,7 @@ const view = document.querySelector('#view');
 const unit = 0.03832;
 const rise = 2.7;
 const ceiling = 2.43;
-const eye = 1.62;
+const eye = 1.55;
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#b9cdd9');
 scene.fog = new THREE.Fog('#bcccd4', 23, 65);
@@ -29,6 +29,7 @@ const picker = new THREE.Raycaster();
 const map = document.querySelector('#map');
 const mapPanel = document.querySelector('#map-panel');
 const mapToggle = document.querySelector('#map-toggle');
+const viewToggle = document.querySelector('#view-toggle');
 const plan = new Image();
 const sourcePlan = 'https://www.arthousing.net/sys/ielove/upload/52193_2.jpg';
 const hosted = location.protocol === 'https:' || location.protocol === 'http:';
@@ -73,7 +74,12 @@ function woodTexture() {
     ctx.fillRect(x, 0, 32, 512);
     ctx.fillStyle = '#543e301f';
     ctx.fillRect(x, 0, 1, 512);
-    ctx.fillRect(x, (plank * 109) % 512, 32, 1);
+    for (const joint of [(plank*109)%512,(plank*109+229+plank%3*21)%512]) {
+      ctx.fillRect(x,joint,32,1);
+      ctx.fillStyle='#fff9df29';
+      ctx.fillRect(x,joint+1,32,1);
+      ctx.fillStyle='#543e301f';
+    }
     for (let line = 0; line < 18; line++) {
       const start = x + 2 + rand() * 28;
       ctx.strokeStyle = line % 2 ? '#48301913' : '#fff5d021';
@@ -180,9 +186,11 @@ outgoingLight=outgoingLight*occlusion+diffuseColor.rgb*houseTint*indirect*0.47;
 }
 
 const timber = woodTexture();
+const floorRoughness=grain([221,221,221],24,true);
+floorRoughness.colorSpace=THREE.NoColorSpace;
 const mats = {
   wall:material('#ffffff',{map:plaster,bumpMap:plasterRelief,bumpScale:0.0034,side:THREE.DoubleSide}), ceiling:material('#ffffff',{map:grain([242,240,235],6),side:THREE.DoubleSide}), trim:material('#4b352c'),
-  frame:material('#272526',{metalness:0.25}), wood:material('#e1c2a1',{map:timber,roughness:0.58,envMapIntensity:0.34}),
+  frame:material('#272526',{metalness:0.25}), wood:material('#e1c2a1',{map:timber,roughnessMap:floorRoughness,roughness:0.63,envMapIntensity:0.40}),
   tile:material('#ffffff',{map:grain([181,174,166],15)}), outside:material('#aeb3b1'), tatami:material('#ffffff',{map:grain([162,160,121],23,true)}),
   tatamiEdge:material('#444e3c'), exterior:material('#e2ded5'), roof:material('#434b50'),
   white:material('#fffdf9'), cabinet:material('#504943'), fabric:material('#99928a'),
@@ -767,6 +775,49 @@ box(-280,-310,430,535,-0.38,-0.24,material('#9b9d8e'),false);
 box(-12,270,153,356,-0.25,-0.22,material('#bab8b0'),false);
 box(-12,356,153,405,-0.251,-0.223,material('#757a7c'),false);
 
+// A neutral, non-site-specific sky gives the glazing a graduated daylight
+// backdrop without inventing a view of neighboring properties.
+const skyUniforms={
+  zenith:{value:new THREE.Color()},
+  horizon:{value:new THREE.Color()},
+  glow:{value:new THREE.Color()},
+  sunVector:{value:new THREE.Vector3()},
+  glowWeight:{value:0}
+};
+const skyDome=new THREE.Mesh(new THREE.SphereGeometry(29,40,20),new THREE.ShaderMaterial({
+  side:THREE.BackSide,depthWrite:false,uniforms:skyUniforms,
+  vertexShader:`
+    varying vec3 skyDirection;
+    void main(){
+      skyDirection=position;
+      gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);
+    }
+  `,
+  fragmentShader:`
+    varying vec3 skyDirection;
+    uniform vec3 zenith,horizon,glow,sunVector;
+    uniform float glowWeight;
+    void main(){
+      vec3 ray=normalize(skyDirection);
+      float altitude=smoothstep(-0.13,0.68,ray.y);
+      float warmHaze=pow(max(0.0,dot(ray,sunVector)),7.0)*glowWeight;
+      gl_FragColor=vec4(mix(horizon,zenith,altitude)+glow*warmHaze,1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }
+  `
+}));
+skyDome.position.set(2.8,3.2,5);
+skyDome.renderOrder=-10;
+skyDome.raycast=()=>{};
+scene.add(skyDome);
+const skyPalette={
+  morning:['#89b9df','#e1e2d8',0.23],
+  noon:['#76a8d4','#dbe7eb',0.15],
+  late:['#91aacc','#e7d3b3',0.29],
+  cloud:['#9eafbd','#dce1e2',0.05]
+};
+
 const lightStates = {
   morning: [-24,17,23,'#fff0d6',2.75,'#c4dcf4',1.28,0.48],
   noon: [0,21,26,'#fff4e4',2.65,'#d4e5f6',1.30,0.43],
@@ -778,6 +829,12 @@ function setLight(mode) {
   daylight.position.set(x,y,z);
   daylight.color.set(sunColor);
   daylight.intensity=sunPower;
+  const [skyTop,skyHorizon,haze]=skyPalette[mode];
+  skyUniforms.zenith.value.set(skyTop);
+  skyUniforms.horizon.value.set(skyHorizon);
+  skyUniforms.glow.value.set(sunColor);
+  skyUniforms.glowWeight.value=haze;
+  skyUniforms.sunVector.value.copy(daylight.position).sub(daylight.target.position).normalize();
   ambient.color.set(skyColor);
   ambient.intensity=skyPower*0.64;
   bounce.intensity=fill*0.39;
@@ -1145,6 +1202,18 @@ function tapMap(event) {
 function installControls() {
   const canvas=renderer.domElement;
   map.addEventListener('click',tapMap);
+  function showViewOnly(active) {
+    document.body.classList.toggle('view-only',active);
+    viewToggle.setAttribute('aria-pressed',String(active));
+    viewToggle.textContent=active?'操作を表示':'鑑賞';
+  }
+  viewToggle.addEventListener('click',()=>{
+    showViewOnly(!document.body.classList.contains('view-only'));
+    viewToggle.blur();
+  });
+  window.addEventListener('keydown',event=>{
+    if (event.key==='Escape'&&document.body.classList.contains('view-only')) showViewOnly(false);
+  });
   mapToggle.addEventListener('click',()=>{
     mapPanel.hidden=!mapPanel.hidden;
     mapToggle.setAttribute('aria-expanded',String(!mapPanel.hidden));
