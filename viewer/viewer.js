@@ -38,12 +38,13 @@ else plan.addEventListener('error',()=>{ plan.src=sourcePlan; planLink.href=sour
 plan.src = hosted ? sourcePlan : 'floor-plan.jpg';
 let route = [];
 let routeFacing = false;
+let doorArrival = null;
 let autoStair = null;
 let pinching = false;
 
 const rooms = [
   [['玄関',24,239,0],['リビング・ダイニング',94,161,3.02],['キッチン',67,94,2.34],
-   ['洗面脱衣室',70,42,0],['浴室',31,47,0.61],['階段下',133,145,0],['トイレ',109,30,0]],
+   ['洗面脱衣室',70,42,0],['浴室',31,47,0.61],['階段下',133,145,0],['トイレ',109,30,0],['玄関ポーチ',28,282,0]],
   [['洋室 約6.8帖',40,174,2.88],['和室 約7帖',46,70,0.9],['ホール',109,72,-1],
    ['洋室 約5.3帖',112,223,2.5],['階段下',133,147,0],['バルコニー',56,267,3.14],['トイレ',132,29,0]],
   [['洋室 約9帖',58,112,2.98],['洋室 約6.5帖',68,42,0.78],['ホール',108,112,0],
@@ -387,7 +388,8 @@ function oval(x,z,height,width,thickness,depth,mat) {
 // swing side are independent. The positions of sliding leaves are their pockets.
 const doors = [];
 function doorway(f, dir, fixed, start, end, options) {
-  const {type='hinge', pivot='start', side=1, finish='wood', frame=true, label} = options;
+  const {type='hinge', pivot='start', side=1, finish='wood', frame=true,
+    defaultOpen=true, passage=true, enter=null, label} = options;
   const level=f*rise;
   if (frame) {
     wallSpan(dir,fixed,start,end,level+2.035,level+ceiling,mats.wall,3.08);
@@ -397,8 +399,9 @@ function doorway(f, dir, fixed, start, end, options) {
 
   const isHorizontal=dir==='h';
   const sign=pivot==='end'?-1:1;
-  const anchor=(sign===1?start:end)+sign*0.65;
-  const span=end-start-1.3;
+  const clearance=finish==='entrance'?0.18:0.65;
+  const anchor=(sign===1?start:end)+sign*clearance;
+  const span=end-start-2*clearance;
   const width=type==='fold'?span*0.5:span;
   const closedAngle=isHorizontal ? (sign===1?0:Math.PI) : (sign===1?-Math.PI/2:Math.PI/2);
   const openAngle=isHorizontal ? -side*Math.PI/2 : (side===1?0:Math.PI);
@@ -413,14 +416,24 @@ function doorway(f, dir, fixed, start, end, options) {
   }
   const delta=type==='slide'?0:Math.atan2(Math.sin(openAngle-closedAngle),Math.cos(openAngle-closedAngle));
   const door={floor:f,dir,fixed,start,end,label,leaf,closed,open,closedAngle,delta,
-    span,width,type,amount:1,target:1};
+    span,width,type,passage,enter,amount:Number(defaultOpen),target:Number(defaultOpen)};
   function part(a,b,y1,y2,mat,thickness=1.05,parent=leaf) {
     const mesh=box(a,-thickness/2,b,thickness/2,level+y1,level+y2,mat);
     if (!mesh) return;
     mesh.userData.door=door;
     parent.add(mesh);
   }
-  if (finish==='glass') {
+  if (finish==='entrance') {
+    const inset=width*0.25;
+    const jambWidth=width>14?4.1:4.5;
+    part(0,inset,0.022,1.995,mats.frame);
+    part(inset+jambWidth,width,0.022,1.995,mats.frame);
+    part(inset,inset+jambWidth,0.16,1.86,mats.frost,0.40);
+    for (const h of [0.026,1.86]) part(inset,inset+jambWidth,h,h+0.15,mats.frame);
+    if (width>14) for (let h=0.26;h<1.86;h+=0.12) {
+      part(inset,inset+jambWidth,h,h+0.013,mats.frame,0.62);
+    }
+  } else if (finish==='glass') {
     part(0,1.05,0.022,1.995,doorWood);
     part(width-1.05,width,0.022,1.995,doorWood);
     part(1.05,width-1.05,0.09,1.95,mats.frost,0.43);
@@ -440,6 +453,7 @@ function doorway(f, dir, fixed, start, end, options) {
   scene.add(leaf);
   doors.push(door);
   positionDoor(door);
+  return door;
 }
 
 function positionDoor(door) {
@@ -451,18 +465,18 @@ function positionDoor(door) {
 wallSpan('h',255,9,42,2.035,ceiling,mats.wall,3.08);
 wallSpan('h',255,9,42,2.01,2.052,jamb,3.85);
 for (const x of [9,41.15]) wallSpan('h',255,x,x+0.85,0.01,2.01,jamb,3.81);
-doorway(0,'h',255,9,20,{side:1,finish:'glass',frame:false,label:'玄関の子扉'});
-doorway(0,'h',255,20,42,{pivot:'end',side:1,finish:'glass',frame:false,label:'玄関の扉'});
+doorway(0,'h',255,9,20,{side:1,finish:'entrance',frame:false,defaultOpen:false,label:'玄関の子扉'});
+doorway(0,'h',255,20,42,{pivot:'end',side:1,finish:'entrance',frame:false,defaultOpen:false,enter:[30,240],label:'玄関の扉'});
 doorway(0,'v',47,191,214,{side:1,finish:'glass',label:'LDKの扉'});
 doorway(0,'v',46,30,50,{type:'fold',side:-1,finish:'white',label:'浴室の折れ戸'});
 doorway(0,'v',96,39,59,{type:'slide',side:-1,finish:'white',label:'洗面室の引き戸'});
-doorway(0,'h',39,101,116,{side:1,finish:'wood',label:'1階トイレの扉'});
-doorway(0,'h',40,125,143,{type:'fold',side:1,finish:'wood',label:'1階北側収納の折れ戸'});
-doorway(0,'v',121,63,78,{side:-1,finish:'wood',label:'1階ホール収納の扉'});
+doorway(0,'h',39,101,116,{side:1,finish:'wood',defaultOpen:false,enter:[109,30],label:'1階トイレの扉'});
+doorway(0,'h',40,125,143,{type:'fold',side:1,finish:'wood',defaultOpen:false,passage:false,label:'1階北側収納の折れ戸'});
+doorway(0,'v',121,63,78,{side:-1,finish:'wood',defaultOpen:false,passage:false,label:'1階ホール収納の扉'});
 doorway(1,'v',72,66,93,{type:'slide',side:1,finish:'white',label:'和室の引き戸'});
 doorway(1,'v',72,132,153,{side:-1,label:'6.8帖洋室の扉'});
 doorway(1,'h',157,75,96,{side:1,label:'5.3帖洋室の扉'});
-doorway(1,'v',117,18,34,{side:-1,label:'2階トイレの扉'});
+doorway(1,'v',117,18,34,{side:-1,defaultOpen:false,enter:[132,29],label:'2階トイレの扉'});
 doorway(2,'h',61,98,119,{type:'slide',side:-1,label:'6.5帖洋室の引き戸'});
 doorway(2,'v',97,90,113,{pivot:'end',side:-1,label:'9帖洋室の扉'});
 doorway(2,'h',135,98,119,{type:'slide',side:1,label:'書斎の引き戸'});
@@ -475,36 +489,42 @@ function closet(f,dir,front,a,b,back,style) {
   const side=(p,q,r,s,bt,top,mat)=>dir==='h'
     ? box(p,r,q,s,y+bt,y+top,mat)
     : box(r,p,s,q,y+bt,y+top,mat);
-  const framing=style==='shoji'?mats.trim:walnut;
+  const framing=style==='wardrobe'?walnut:mats.trim;
   for (const edge of [a,b-1.35]) side(edge,edge+1.35,lo+0.07,hi-0.07,0.014,2.15,framing);
   side(a+1.4,b-1.4,back-0.5,back+0.5,0.017,2.11,closetBack);
   side(a+1.4,b-1.4,lo+0.25,hi-0.25,1.72,1.76,closetBack);
   side(a+1.4,b-1.4,lo+0.3,hi-0.3,0.018,0.041,framing);
-  const fx=front+(back-front)*0.067;
-  side(a,b,fx-0.56,fx+0.56,2.06,2.16,framing);
-  const leaves=style==='half'?2:style==='shoji'?1:4;
-  const step=(b-a-2.8)/(style==='shoji'?2:4);
-  for (let i=0;i<leaves;i++) {
-    const edge=a+1.4+i*step;
-    const panel=style==='shoji'?closetBack:walnut;
-    side(edge+0.06,edge+step-0.13,fx-0.54,fx+0.54,0.047,2.051,panel);
-    side(edge+step-1.65,edge+step-0.65,fx-0.83,fx+0.83,0.97,0.999,style==='shoji'?mats.trim:metal);
-  }
-  if (style==='half') {
-    const rodAt=(front+back)/2;
-    side(a+1.5,b-1.5,rodAt-0.27,rodAt+0.27,1.58,1.604,metal);
-  } else if (style==='shoji') {
+  const direction=front>back?1:-1;
+  const center=(a+b)/2;
+  const label=style==='wardrobe'?'クローゼットの扉':'押し入れの扉';
+  const options={defaultOpen:false,passage:false,frame:false,label};
+  if (style==='sliding') {
+    const movable=doorway(f,dir,front,a+0.5,center+0.55,{...options,type:'slide',side:1,finish:'white'});
+    const fixed=side(center-0.42,b-0.55,front-0.7,front+0.33,0.028,2.0,porcelain);
+    fixed.userData.door=movable;
     side(a+1.45,b-1.4,lo+0.31,hi-0.31,0.82,0.86,closetBack);
+  } else {
+    const type=style==='wardrobe'?'fold':'hinge';
+    const finish=style==='wardrobe'?'wood':'white';
+    const left=doorway(f,dir,front,a+0.55,center+0.38,{...options,type,side:direction,finish});
+    const right=doorway(f,dir,front,center-0.38,b-0.55,{...options,type,pivot:'end',side:direction,finish});
+    left.partner=right;
+    right.partner=left;
+    if (style==='wardrobe') {
+      const rod=(front+back)/2;
+      side(a+1.5,b-1.5,rod-0.27,rod+0.27,1.58,1.604,metal);
+    } else side(a+1.45,b-1.4,lo+0.31,hi-0.31,0.82,0.86,closetBack);
   }
   collisions[f].push(dir==='h'?[a,lo,b,hi]:[lo,a,hi,b]);
 }
 
-closet(1,'h',109,23,71,130,'shoji');
-closet(1,'h',157,2,50,133,'half');
-closet(1,'h',181,97,145,159,'closed');
-closet(2,'v',119,2,59,145,'closed');
-closet(2,'h',88,2,48,63,'half');
-closet(2,'h',88,49,94,63,'closed');
+closet(1,'v',72,4,34,97,'double');
+closet(1,'h',109,23,71,130,'sliding');
+closet(1,'h',157,2,50,133,'wardrobe');
+closet(1,'h',181,97,145,159,'wardrobe');
+closet(2,'v',119,2,59,145,'wardrobe');
+closet(2,'h',88,2,48,63,'wardrobe');
+closet(2,'h',88,49,94,63,'wardrobe');
 
 // A white tub with an open bowl, charcoal shower accent wall and fittings.
 box(2,2,44,30,0.014,0.129,porcelain);
@@ -590,7 +610,7 @@ function markFloor(f) {
 }
 
 function go(f,index=0) {
-  route=[]; autoStair=null;
+  route=[]; autoStair=null; doorArrival=null;
   markFloor(f);
   const [name,x,z,angle]=rooms[f][index];
   camera.position.set(x*unit,f*rise+eye,z*unit);
@@ -608,7 +628,7 @@ function blocked(f,x,z) {
   if (f===1 && x>=97 && x<121 && z>82 && z<135) return true;
   if (collisions[f].some(([a,b,c,d]) => x+radius>a && x-radius<c && z+radius>b && z-radius<d)) return true;
   return doors.some(door=>{
-    if (door.floor!==f || door.amount>=0.99) return false;
+    if (!door.passage || door.floor!==f || door.amount>=0.99) return false;
     const cross=door.dir==='h'?z:x;
     const length=door.dir==='h'?x:z;
     return Math.abs(cross-door.fixed)<radius+1 && length>door.start-radius && length<door.end+radius;
@@ -818,8 +838,13 @@ function tapSurface(event) {
     const closing=door.target===1;
     const cross=door.dir==='h'?camera.position.z/unit:camera.position.x/unit;
     const length=door.dir==='h'?camera.position.x/unit:camera.position.z/unit;
-    if (closing && Math.abs(cross-door.fixed)<7 && length>door.start-3 && length<door.end+3) return;
+    if (closing && door.passage && Math.abs(cross-door.fixed)<7 && length>door.start-3 && length<door.end+3) return;
     door.target=closing?0:1;
+    if (door.partner) door.partner.target=door.target;
+    const arrival=door.enter;
+    const openingFromOutside=arrival && (cross-door.fixed)*
+      ((door.dir==='h'?arrival[1]:arrival[0])-door.fixed)<0;
+    doorArrival=!closing&&openingFromOutside?door:null;
     route=[];
     autoStair=null;
     locationLabel.textContent=door.label;
@@ -973,7 +998,20 @@ function installControls() {
     });
   }
   levels.forEach((button,i)=>button.addEventListener('click',()=>{go(i); button.blur();}));
-  roomSelect.addEventListener('change',()=>{go(floor,Number(roomSelect.value)); roomSelect.blur();});
+  roomSelect.addEventListener('change',()=>{
+    const index=Number(roomSelect.value);
+    const [name,x,z]=rooms[floor][index];
+    if (name==='トイレ') {
+      const door=doors.find(item=>item.floor===floor&&item.enter?.[0]===x&&item.enter[1]===z);
+      if (door?.amount<1) {
+        door.target=1;
+        doorArrival=door;
+        route=[];
+        autoStair=null;
+      } else walkTo(x,z,true);
+    } else go(floor,index);
+    roomSelect.blur();
+  });
   document.querySelector('#light').addEventListener('change',event=>{setLight(event.target.value); event.target.blur();});
 }
 
@@ -999,6 +1037,22 @@ function daylightReflections() {
   texture.colorSpace=THREE.SRGBColorSpace;
   texture.mapping=THREE.EquirectangularReflectionMapping;
   return texture;
+}
+
+function advanceDoors(dt) {
+  let animated=false;
+  for (const door of doors) if (door.amount!==door.target) {
+    const difference=door.target-door.amount;
+    door.amount+=Math.sign(difference)*Math.min(Math.abs(difference),dt*2.9);
+    positionDoor(door);
+    animated=true;
+  }
+  if (doorArrival?.amount===1) {
+    const point=doorArrival.enter;
+    doorArrival=null;
+    if (!keys.size) walkTo(...point,true);
+  }
+  return animated;
 }
 
 function start() {
@@ -1034,7 +1088,8 @@ function start() {
   resize();
   installControls();
   setLight('noon');
-  go(0,1);
+  go(0,rooms[0].length-1);
+  locationLabel.textContent='玄関ポーチ · 扉をタップ';
   if (view.clientWidth<660) setFov(77);
   let last=performance.now();
   let previousFrame="";
@@ -1044,13 +1099,7 @@ function start() {
     if (!mapPanel.hidden) drawMap();
     last=now;
     const frame=[camera.position.x,camera.position.y,camera.position.z,yaw,pitch,camera.fov,camera.aspect].join(',');
-    let animated=false;
-    for (const door of doors) if (door.amount!==door.target) {
-      const difference=door.target-door.amount;
-      door.amount+=Math.sign(difference)*Math.min(Math.abs(difference),dt*2.9);
-      positionDoor(door);
-      animated=true;
-    }
+    const animated=advanceDoors(dt);
     if (animated) renderer.shadowMap.needsUpdate=true;
     if (frame!==previousFrame || renderer.shadowMap.needsUpdate) {
       renderer.render(scene,camera);
