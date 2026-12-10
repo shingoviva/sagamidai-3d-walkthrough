@@ -4,7 +4,7 @@ const view = document.querySelector('#view');
 const unit = 0.03832;
 const rise = 2.7;
 const ceiling = 2.43;
-const eye = 1.55;
+const eye = 1.52;
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#b9cdd9');
 scene.fog = new THREE.Fog('#bcccd4', 23, 65);
@@ -1454,7 +1454,7 @@ function start() {
     const deg=THREE.MathUtils.radToDeg;
     const zoom=Math.tan(rad(camera.fov)/2)/Math.tan(rad(baseFov)/2);
     camera.aspect=width/height;
-    baseFov=THREE.MathUtils.clamp(deg(2*Math.atan(Math.tan(rad(78)/2)/camera.aspect)),38,77);
+    baseFov=THREE.MathUtils.clamp(deg(2*Math.atan(Math.tan(rad(82)/2)/camera.aspect)),38,80);
     setFov(deg(2*Math.atan(Math.tan(rad(baseFov)/2)*zoom)));
     renderer.setSize(width,height,false);
     renderer.shadowMap.needsUpdate=true;
@@ -1478,16 +1478,20 @@ function start() {
     if (frame!==previousFrame || renderer.shadowMap.needsUpdate) {
       renderer.render(scene,camera);
       previousFrame=frame;
-      view.dataset.ready='true';
+      if (!view.dataset.ready) {
+        view.dataset.ready='true';
+        window.sagamidaiLoading?.ready();
+        window.dispatchEvent(new Event('sagamidai-ready'));
+      }
     }
   });
 }
 
-try { start(); }
-catch (error) {
-  console.error(error);
-  const info=document.createElement('p');
-  info.id='error';
-  info.textContent='3D表示を開始できませんでした。WebGLに対応したブラウザで開いてください。';
-  view.replaceChildren(info);
-}
+// Give the initial HTML loading screen a paint before starting WebGL.
+requestAnimationFrame(()=>requestAnimationFrame(()=>{
+  try { start(); }
+  catch (error) {
+    console.error(error);
+    window.sagamidaiLoading?.fail();
+  }
+}));

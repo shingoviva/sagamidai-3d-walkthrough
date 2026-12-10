@@ -5,14 +5,75 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#202522">
 <title>相模台3丁目 | 3D内覧</title>
-<link rel="stylesheet" href="viewer/viewer.css?v=20261210-mobile">
+<style>
+#loading-screen{position:fixed;inset:0;z-index:100;display:grid;place-items:center;padding:20px;background:#26352d;color:#f7f6ee;font:14px/1.5 system-ui,sans-serif;text-align:center}
+#loading-screen[hidden],#loading-retry[hidden]{display:none}
+#loading-screen strong{font-size:22px;font-weight:650;letter-spacing:.08em}
+#loading-message{margin:17px 0 8px}
+#loading-track{display:block;width:140px;height:3px;margin:12px auto 0;position:relative;overflow:hidden;background:#f5fff330;border-radius:8px}
+#loading-track::after{content:"";display:block;width:46%;height:100%;border-radius:inherit;background:#cde3d5;animation:loading-seek 1.25s ease-in-out infinite alternate}
+#loading-screen[data-state="error"] #loading-track{display:none}
+#loading-retry{margin:8px auto 0;color:#20342a;background:#f8f7ee;border:0;border-radius:8px;min-height:44px;padding:8px 16px;font:inherit}
+@keyframes loading-seek{from{transform:translateX(-30%)}to{transform:translateX(150%)}}
+@media(prefers-reduced-motion:reduce){#loading-track::after{animation:none;transform:translateX(55%)}}
+</style>
+<script>
+window.sagamidaiLoading=(()=>{
+  let state='loading';
+  let message='3D内覧を読み込み中…';
+  let timeout;
+  const show=(next,text)=>{
+    state=next;
+    message=text;
+    const panel=document.querySelector('#loading-screen');
+    if (!panel) return;
+    panel.dataset.state=state;
+    panel.hidden=state==='ready';
+    document.querySelector('#view').setAttribute('aria-busy',String(state==='loading'||state==='slow'));
+    document.querySelector('#loading-message').textContent=message;
+    document.querySelector('#loading-retry').hidden=state!=='slow'&&state!=='error';
+  };
+  const fail=()=>{
+    if (state==='ready') return;
+    clearTimeout(timeout);
+    show('error','3D内覧を表示できませんでした。');
+  };
+  window.addEventListener('error',event=>{
+    if (event.target instanceof HTMLScriptElement&&event.target.src.includes('/viewer/')) fail();
+    else if (event.filename?.includes('/viewer/')) fail();
+  },true);
+  document.addEventListener('DOMContentLoaded',()=>{
+    show(state,message);
+    document.querySelector('#loading-retry').addEventListener('click',()=>location.reload());
+  });
+  timeout=setTimeout(()=>{
+    if (state==='loading') show('slow','読み込みに時間がかかっています。');
+  },12000);
+  return {
+    ready(){
+      clearTimeout(timeout);
+      show('ready','');
+    },
+    fail
+  };
+})();
+</script>
+<link rel="stylesheet" href="viewer/viewer.css?v=20261210-loading">
 <script defer src="viewer/three.min.js"></script>
-<script defer src="viewer/house-data.js?v=20261210-mobile"></script>
-<script defer src="viewer/reflector.js?v=20261210-mobile"></script>
-<script defer src="viewer/viewer.js?v=20261210-mobile"></script>
+<script defer src="viewer/house-data.js?v=20261210-loading"></script>
+<script defer src="viewer/reflector.js?v=20261210-loading"></script>
+<script defer src="viewer/viewer.js?v=20261210-loading"></script>
 </head>
 <body>
-<main id="view" aria-label="住宅の3D内覧"></main>
+<main id="view" aria-label="住宅の3D内覧" aria-busy="true"></main>
+<div id="loading-screen">
+  <div>
+    <strong>相模台3丁目</strong>
+    <p id="loading-message" role="status">3D内覧を読み込み中…</p>
+    <span id="loading-track" aria-hidden="true"></span>
+    <button id="loading-retry" type="button" hidden>再読み込み</button>
+  </div>
+</div>
 <header>
   <div><p>3D内覧 <span>·</span> 5LDK＋納戸</p><h1>相模台3丁目</h1></div>
   <div class="header-actions">
@@ -60,6 +121,6 @@
   <span class="controls-hint">ドラッグで見回す <span>·</span> 床を選んで移動</span>
 
 </footer>
-<noscript>内覧ビューアにはJavaScriptが必要です。</noscript>
+<noscript><style>#loading-screen{display:none}</style>内覧ビューアにはJavaScriptが必要です。</noscript>
 </body>
 </html>

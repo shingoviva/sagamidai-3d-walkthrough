@@ -120,13 +120,13 @@ header {gap:clamp(10px,3vw,26px)}
   header p,.header-actions,footer {display:none}
   #mobile-tools {
     position:absolute;z-index:5;left:calc(8px + env(safe-area-inset-left));right:calc(8px + env(safe-area-inset-right));
-    bottom:var(--mobile-bottom);display:grid;grid-template-columns:1.18fr 1fr 1.06fr .88fr;gap:3px;
-    padding:4px;background:#252f2af2;color:#fcfbf6;border:1px solid #ffffff4a;border-radius:13px;
+    bottom:var(--mobile-bottom);display:grid;grid-template-columns:1.18fr 1fr 1.06fr .88fr;gap:2px;
+    padding:2px;background:#252f2af2;color:#fcfbf6;border:1px solid #ffffff4a;border-radius:13px;
     box-shadow:0 4px 15px #111b1b52;backdrop-filter:blur(12px);
   }
   #mobile-tools button {
     min-height:44px;padding:3px 5px;border:0;background:transparent;color:inherit;
-    font-size:12px;line-height:1.2;font-weight:600;white-space:nowrap;
+    font-size:11px;line-height:1.2;font-weight:600;white-space:nowrap;
   }
   #mobile-tools button[aria-expanded=true],#mobile-tools button:hover {background:#ffffff25}
   #mobile-tools strong {display:block;font-size:11px;color:#cde1d4}
@@ -137,7 +137,7 @@ header {gap:clamp(10px,3vw,26px)}
   #sheet-backdrop:hover {background:#10171470}
   #controls,#map-panel {
     display:none;z-index:4;left:calc(8px + env(safe-area-inset-left));right:calc(8px + env(safe-area-inset-right));
-    top:auto;bottom:calc(var(--mobile-bottom) + 60px);width:auto;padding:12px;max-height:calc(100dvh - 94px);
+    top:auto;bottom:calc(var(--mobile-bottom) + 54px);width:auto;padding:12px;max-height:calc(100dvh - 94px);
     overflow:auto;background:#f8f7f1;border-radius:14px;
   }
   body[data-panel=controls] #controls {display:grid}
@@ -157,7 +157,7 @@ header {gap:clamp(10px,3vw,26px)}
   #map-panel .panel-actions a {padding:12px 4px}
   #map {height:min(60dvh,540px);max-height:none;width:100%;background:#efede6;object-fit:fill}
   #map-panel>p {font-size:12px}
-  #touch {display:none;z-index:2;bottom:calc(var(--mobile-bottom) + 61px);grid-template-columns:repeat(3,44px)}
+  #touch {display:none;z-index:2;bottom:calc(var(--mobile-bottom) + 54px);grid-template-columns:repeat(3,44px)}
   #touch button {height:44px}
   body[data-panel=directions] #touch {display:grid}
   .view-only #mobile-tools {display:none}
