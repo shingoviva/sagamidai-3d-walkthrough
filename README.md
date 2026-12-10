@@ -1,6 +1,6 @@
 # 相模台3丁目 3D内覧
 
-[ブラウザで内覧](https://shingoviva.github.io/sagamidai-3d-walkthrough/)
+[ブラウザで内覧](https://shingoviva.com/sagamidai-3d-walkthrough/)
 
 床・ミニ間取り図をタップすると、室内を歩いて移動できます。ドラッグで見回し、ピンチまたはマウスホイールで画角を変更できます。
 
