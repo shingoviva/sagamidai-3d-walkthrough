@@ -263,6 +263,26 @@ function glazing(f,dir,fixed,a,b,sill,head,kind) {
   }
 }
 
+const balconySliders=[];
+function addBalconySash(f,fixed,a,b,sill,head) {
+  const center=(a+b)/2;
+  const base=f*rise;
+  wallSpan('h',fixed,a,b,base+sill-0.023,base+sill+0.037,mats.frame,4.08);
+  wallSpan('h',fixed,a,b,base+head-0.035,base+head+0.019,mats.frame,4.10);
+  for (const edge of [a,b-0.7]) wallSpan('h',fixed,edge,edge+0.7,base+sill+0.037,base+head-0.035,mats.frame,3.8);
+  const fixedStart=f===2?center:a;
+  const fixedEnd=f===2?b:center;
+  const pane=wallSpan('h',fixed,fixedStart,fixedEnd,base+sill+0.038,base+head-0.037,mats.pane,0.28);
+  pane.castShadow=false;
+  if (f===2) {
+    const mid=(fixedStart+fixedEnd)/2;
+    wallSpan('h',fixed,mid-0.38,mid+0.38,base+sill+0.037,base+head-0.035,mats.frame,2.9);
+  }
+  wallSpan('h',fixed,center-0.38,center+0.38,base+sill+0.037,base+head-0.035,mats.frame,2.9);
+  wallSpan('h',fixed,fixedStart+0.72,fixedEnd-0.72,base+0.73,base+0.767,mats.frame,2.9);
+  balconySliders.push({f,fixed,a:f===2?a:center,b:f===2?center:b,side:f===2?1:-1,sill,head});
+}
+
 function addWall(f,[x1,z1,x2,z2]) {
   const horizontal = z1 === z2;
   const dir = horizontal ? 'h' : 'v';
@@ -281,24 +301,22 @@ function addWall(f,[x1,z1,x2,z2]) {
   };
   const windows = house.windows[f].filter(w => w[0]===dir && w[1]===fixed && w[2]>=start && w[3]<=end);
   let cursor = start;
+  let portal=null;
   for (const [, ,a,b,sill,head,kind] of windows) {
     fill(cursor,a,0,rise);
     fill(a,b,0,sill);
     fill(a,b,head,rise);
-    glazing(f,dir,fixed,a,b,sill,head,kind);
+    const sliding=dir==='h'&&((f===1&&fixed===255&&a===27)||(f===2&&fixed===191&&a===27));
+    if (sliding) {
+      addBalconySash(f,fixed,a,b,sill,head);
+      portal=f===2?[a,(a+b)/2]:[(a+b)/2,b];
+    } else glazing(f,dir,fixed,a,b,sill,head,kind);
     cursor = b;
   }
   fill(cursor,end,0,exterior ? rise : ceiling);
-  // Sliding balcony doors are left open in the walkthrough.
-  const walkThrough = windows.find(w => w[0]==='h' && w[1]===255 && f===1 && w[2]===27);
-  if (walkThrough) {
-    const [, ,a,b] = walkThrough;
-    wallHit(f,dir,fixed,start,(a+b)/2);
-    wallHit(f,dir,fixed,b,end);
-    for (const mesh of scene.children) {
-      if (mesh.material === mats.pane && Math.abs(mesh.position.z-fixed*unit)<0.001 &&
-          Math.abs(mesh.position.x-(a+b)*unit/2)<0.001 && mesh.position.y>base) mesh.visible = false;
-    }
+  if (portal) {
+    wallHit(f,dir,fixed,start,portal[0]);
+    wallHit(f,dir,fixed,portal[1],end);
   } else wallHit(f,dir,fixed,start,end);
 }
 
@@ -479,7 +497,7 @@ function oval(x,z,height,width,thickness,depth,mat) {
 const doors = [];
 function doorway(f, dir, fixed, start, end, options) {
   const {type='hinge', pivot='start', side=1, finish='wood', frame=true,
-    defaultOpen=true, passage=true, enter=null, label} = options;
+    defaultOpen=true, passage=true, enter=null, label, sill=0.07, head=2.09} = options;
   const level=f*rise;
   const frameMat=finish==='bath'?bathAluminum:jamb;
   if (frame) {
@@ -500,10 +518,11 @@ function doorway(f, dir, fixed, start, end, options) {
   const closed=new THREE.Vector3((isHorizontal?anchor:fixed)*unit,0,(isHorizontal?fixed:anchor)*unit);
   const open=closed.clone();
   if (type==='slide') {
-    open.x+=(isHorizontal?side*span:2.35)*unit;
-    open.z+=(isHorizontal?2.35:side*span)*unit;
-    closed.x+=(isHorizontal?0:2.35)*unit;
-    closed.z+=(isHorizontal?2.35:0)*unit;
+    const trackOffset=finish==='sash'?1.5:2.35;
+    open.x+=(isHorizontal?side*span:trackOffset)*unit;
+    open.z+=(isHorizontal?trackOffset:side*span)*unit;
+    closed.x+=(isHorizontal?0:trackOffset)*unit;
+    closed.z+=(isHorizontal?trackOffset:0)*unit;
   }
   const delta=type==='slide'?0:Math.atan2(Math.sin(openAngle-closedAngle),Math.cos(openAngle-closedAngle));
   const door={floor:f,dir,fixed,start,end,label,leaf,closed,open,closedAngle,delta,
@@ -512,6 +531,7 @@ function doorway(f, dir, fixed, start, end, options) {
     const mesh=box(a,-thickness/2,b,thickness/2,level+y1,level+y2,mat);
     if (!mesh) return;
     mesh.userData.door=door;
+    if (mat===mats.pane) mesh.castShadow=false;
     parent.add(mesh);
   }
   function bathPanel(parent) {
@@ -519,7 +539,12 @@ function doorway(f, dir, fixed, start, end, options) {
     for (const edge of [0,width-0.47]) part(edge,edge+0.47,0.025,2.005,bathAluminum,0.82,parent);
     for (const h of [0.025,1.955]) part(0.47,width-0.47,h,h+0.05,bathAluminum,0.82,parent);
   }
-  if (finish==='bath') bathPanel(leaf);
+  if (finish==='sash') {
+    const bars=f===2?[0,width/2-0.32,width-0.65]:[0,width-0.65];
+    part(0.4,width-0.4,sill+0.031,head-0.037,mats.pane,0.24);
+    for (const x of bars) part(x,x+0.65,sill+0.01,head-0.018,mats.frame,1.32);
+    for (const y of [sill+0.012,0.73,head-0.045]) part(0.51,width-0.51,y,y+0.045,mats.frame,1.32);
+  } else if (finish==='bath') bathPanel(leaf);
   else if (finish==='entrance') {
     const inset=width*0.25;
     const jambWidth=width>14?4.1:4.5;
@@ -579,6 +604,11 @@ doorway(2,'h',61,98,119,{type:'slide',side:-1,label:'6.5帖洋室の引き戸'})
 doorway(2,'v',97,90,113,{pivot:'end',side:-1,label:'9帖洋室の扉'});
 doorway(2,'h',135,98,119,{type:'slide',side:1,label:'書斎の引き戸'});
 doorway(2,'h',191,97,119,{pivot:'end',side:1,finish:'glass',label:'書斎バルコニーの扉'});
+
+for (const {f,fixed,a,b,side,sill,head} of balconySliders) {
+  doorway(f,'h',fixed,a,b,{type:'slide',side,sill,head,finish:'sash',frame:false,
+    defaultOpen:f===1,label:f===2?'9帖洋室のバルコニーサッシ':'2階バルコニーサッシ'});
+}
 
 function closet(f,dir,front,a,b,back,style) {
   const y=f*rise;
@@ -919,13 +949,13 @@ function switchFloor(destination) {
   locationLabel.textContent=saved.label;
 }
 
-function blocked(f,x,z,radius=3.05) {
+function blocked(f,x,z,radius=3.05,planDoors=false) {
   const maxZ=f===0?288:f===1?276:253;
   if (x<2 || x>144 || z<2 || z>maxZ) return true;
   if (f===0 && z>257 && x>48) return true;
   if (f===1 && x>=97 && x<121 && z>82 && z<135) return true;
   if (collisions[f].some(([a,b,c,d]) => x+radius>a && x-radius<c && z+radius>b && z-radius<d)) return true;
-  return doors.some(door=>{
+  return !planDoors&&doors.some(door=>{
     if (!door.passage || door.floor!==f || door.amount>=0.99) return false;
     const cross=door.dir==='h'?z:x;
     const length=door.dir==='h'?x:z;
@@ -977,8 +1007,8 @@ function move(dt) {
   locationLabel.textContent=onStairs?'階段':`${floor+1}階`;
 }
 
-function walkable(f,x,z,radius=3.05) {
-  return !blocked(f,x,z,radius) && house.floors[f].some(([,a,b,c,d])=>
+function walkable(f,x,z,radius=3.05,planDoors=false) {
+  return !blocked(f,x,z,radius,planDoors) && house.floors[f].some(([,a,b,c,d])=>
     x>=a-0.8 && x<=c+0.8 && z>=b-0.8 && z<=d+0.8);
 }
 
@@ -992,14 +1022,14 @@ function clearPath(f,a,b,canWalk=(x,z)=>walkable(f,x,z)) {
 }
 
 function findPath(f,from,to) {
-  if (!walkable(f,to.x,to.y)) return null;
+  if (!walkable(f,to.x,to.y,3.05,true)) return null;
   return findPathWithClearance(f,from,to,5.65) || findPathWithClearance(f,from,to,3.05);
 }
 
 function findPathWithClearance(f,from,to,radius) {
   const canWalk=(x,z)=>{
     const atEnd=Math.hypot(x-from.x,z-from.y)<7.0||Math.hypot(x-to.x,z-to.y)<7.0;
-    return walkable(f,x,z,atEnd?3.05:radius);
+    return walkable(f,x,z,atEnd?3.05:radius,true);
   };
   const segment=(a,b)=>clearPath(f,a,b,canWalk);
   if (segment(from,to)) return [to];
@@ -1101,12 +1131,38 @@ function routeHeading() {
   return Math.atan2(origin.x-previous.x,origin.y-previous.y);
 }
 
+function waitForRouteDoor(next) {
+  const x=camera.position.x/unit,z=camera.position.z/unit;
+  const length=Math.hypot(next.x-x,next.y-z)*unit;
+  let crossing=null;
+  let nearest=Infinity;
+  for (const door of doors) {
+    if (!door.passage||door.floor!==floor||door.amount>=0.99) continue;
+    const horizontal=door.dir==='h';
+    const from=horizontal?z:x, to=horizontal?next.y:next.x;
+    if (Math.abs(to-from)<0.00001) continue;
+    const fraction=(door.fixed-from)/(to-from);
+    if (fraction<0||fraction>1) continue;
+    const along=THREE.MathUtils.lerp(horizontal?x:z,horizontal?next.x:next.y,fraction);
+    const distance=length*fraction;
+    if (along<door.start||along>door.end||distance>=nearest) continue;
+    crossing=door;
+    nearest=distance;
+  }
+  if (!crossing||nearest>0.76) return false;
+  crossing.target=1;
+  if (nearest>0.25) return false;
+  locationLabel.textContent=`${crossing.label}を開いています`;
+  return true;
+}
+
 function followRoute(dt) {
   if (route.length) {
     const next=route[0];
     const dx=next.x*unit-camera.position.x, dz=next.y*unit-camera.position.z;
     const d=Math.hypot(dx,dz);
     const turn=routeFacing&&d>0.015?turnTowards(routeHeading(),dt):0;
+    if (waitForRouteDoor(next)) return;
     const speed=1.85*(1-0.78*THREE.MathUtils.smoothstep(turn,0.45,1.9));
     const step=speed*dt;
     if (d<=step) {
@@ -1240,7 +1296,7 @@ function tapMap(event) {
   for (let r=3;r<=14;r+=3) for (let i=0;i<8;i++) {
     candidates.push(new THREE.Vector2(x+r*Math.cos(i*Math.PI/4),z+r*Math.sin(i*Math.PI/4)));
   }
-  for (const p of candidates) if (walkable(floor,p.x,p.y) && walkTo(p.x,p.y,true)) {
+  for (const p of candidates) if (walkable(floor,p.x,p.y,3.05,true) && walkTo(p.x,p.y,true)) {
     dismissMobilePanel();
     return;
   }
