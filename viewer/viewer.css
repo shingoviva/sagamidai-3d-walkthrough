@@ -91,3 +91,16 @@ header {gap:clamp(10px,3vw,26px)}
   #view-toggle,#map-toggle {min-height:44px;padding-inline:9px;font-size:13px}
   h1 {font-size:clamp(17px,5.25vw,24px)}
 }
+.dock-actions {display:flex;align-items:center;justify-content:space-between;gap:7px}
+#wide-toggle {display:none;white-space:nowrap}
+@media (max-width:660px) and (orientation:portrait) {
+  #wide-toggle {display:inline-block;font-size:11px;min-height:34px;padding:4px 8px}
+  .wide-view {background:radial-gradient(ellipse at 50% 36%,#3c4a42,#202823 72%)}
+  .wide-view #view {
+    --wide-height:min(calc((100vw - 18px) * 0.625),45dvh);
+    inset:max(calc(94px + env(safe-area-inset-top)),calc((100dvh - 245px - var(--wide-height)) / 2 + 39px)) 9px auto;
+    width:auto;height:var(--wide-height);
+    border-radius:12px;overflow:hidden;box-shadow:0 8px 30px #11171455;
+  }
+  .wide-view.view-only #view {top:50%;transform:translateY(-50%)}
+}

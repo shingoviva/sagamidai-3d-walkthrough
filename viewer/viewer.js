@@ -30,6 +30,8 @@ const map = document.querySelector('#map');
 const mapPanel = document.querySelector('#map-panel');
 const mapToggle = document.querySelector('#map-toggle');
 const viewToggle = document.querySelector('#view-toggle');
+const wideToggle = document.querySelector('#wide-toggle');
+let baseFov=68;
 const plan = new Image();
 const sourcePlan = 'https://www.arthousing.net/sys/ielove/upload/52193_2.jpg';
 const hosted = location.protocol === 'https:' || location.protocol === 'http:';
@@ -894,8 +896,7 @@ function switchFloor(destination) {
   locationLabel.textContent=saved.label;
 }
 
-function blocked(f,x,z) {
-  const radius=3.05;
+function blocked(f,x,z,radius=3.05) {
   const maxZ=f===0?288:f===1?276:253;
   if (x<2 || x>144 || z<2 || z>maxZ) return true;
   if (f===0 && z>257 && x>48) return true;
@@ -931,8 +932,9 @@ function move(dt) {
   const forward=Number(keys.has('KeyW')||keys.has('ArrowUp'))-Number(keys.has('KeyS')||keys.has('ArrowDown'));
   const side=Number(keys.has('KeyD')||keys.has('ArrowRight'))-Number(keys.has('KeyA')||keys.has('ArrowLeft'));
   if (!forward&&!side) return;
-  const factor=dt*1.72/Math.hypot(forward,side);
   const x=camera.position.x/unit, z=camera.position.z/unit;
+  const nearWall=blocked(floor,x,z,5.9);
+  const factor=dt*(nearWall?1.18:1.72)/Math.hypot(forward,side);
   let nx=x+(side*Math.cos(yaw)-forward*Math.sin(yaw))*factor/unit;
   let nz=z+(-side*Math.sin(yaw)-forward*Math.cos(yaw))*factor/unit;
   if (Math.abs(camera.position.y-eye-floor*rise)>0.1 && x>=122) {
@@ -952,23 +954,32 @@ function move(dt) {
   locationLabel.textContent=onStairs?'階段':`${floor+1}階`;
 }
 
-function walkable(f,x,z) {
-  return !blocked(f,x,z) && house.floors[f].some(([,a,b,c,d])=>
+function walkable(f,x,z,radius=3.05) {
+  return !blocked(f,x,z,radius) && house.floors[f].some(([,a,b,c,d])=>
     x>=a-0.8 && x<=c+0.8 && z>=b-0.8 && z<=d+0.8);
 }
 
-function clearPath(f,a,b) {
+function clearPath(f,a,b,canWalk=(x,z)=>walkable(f,x,z)) {
   const n=Math.max(1,Math.ceil(a.distanceTo(b)));
   for (let i=1;i<=n;i++) {
     const t=i/n;
-    if (!walkable(f,THREE.MathUtils.lerp(a.x,b.x,t),THREE.MathUtils.lerp(a.y,b.y,t))) return false;
+    if (!canWalk(THREE.MathUtils.lerp(a.x,b.x,t),THREE.MathUtils.lerp(a.y,b.y,t))) return false;
   }
   return true;
 }
 
 function findPath(f,from,to) {
   if (!walkable(f,to.x,to.y)) return null;
-  if (clearPath(f,from,to)) return [to];
+  return findPathWithClearance(f,from,to,5.65) || findPathWithClearance(f,from,to,3.05);
+}
+
+function findPathWithClearance(f,from,to,radius) {
+  const canWalk=(x,z)=>{
+    const atEnd=Math.hypot(x-from.x,z-from.y)<7.0||Math.hypot(x-to.x,z-to.y)<7.0;
+    return walkable(f,x,z,atEnd?3.05:radius);
+  };
+  const segment=(a,b)=>clearPath(f,a,b,canWalk);
+  if (segment(from,to)) return [to];
   const step=2;
   const stride=74;
   const index=(i,j)=>j*stride+i;
@@ -980,7 +991,7 @@ function findPath(f,from,to) {
       if (x<0||x>=stride||z<0||z>=147) continue;
       const key=index(x,z), candidate=point(key);
       const d=candidate.distanceToSquared(p);
-      if (d<min && walkable(f,candidate.x,candidate.y) && clearPath(f,p,candidate)) {
+      if (d<min && canWalk(candidate.x,candidate.y) && segment(p,candidate)) {
         best=key; min=d;
       }
     }
@@ -995,7 +1006,7 @@ function findPath(f,from,to) {
     const key=queue[pos], p=point(key);
     for (const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]) {
       const q=p.clone().add(new THREE.Vector2(dx*step,dz*step));
-      if (q.x<0||q.x>146||q.y<0||q.y>292||!clearPath(f,p,q)) continue;
+      if (q.x<0||q.x>146||q.y<0||q.y>292||!segment(p,q)) continue;
       const next=index(q.x/step,q.y/step);
       if (prev[next]!==-1) continue;
       prev[next]=key; queue.push(next);
@@ -1009,7 +1020,7 @@ function findPath(f,from,to) {
   const smoothed=[];
   let start=from;
   for (let i=0;i<path.length;i++) {
-    while (i+1<path.length && clearPath(f,start,path[i+1])) i++;
+    while (i+1<path.length && segment(start,path[i+1])) i++;
     start=path[i]; smoothed.push(start);
   }
   return smoothed;
@@ -1202,6 +1213,12 @@ function tapMap(event) {
 function installControls() {
   const canvas=renderer.domElement;
   map.addEventListener('click',tapMap);
+  wideToggle.addEventListener('click',()=>{
+    const wide=document.body.classList.toggle('wide-view');
+    wideToggle.setAttribute('aria-pressed',String(wide));
+    wideToggle.textContent=wide?'全面表示':'横長表示';
+    wideToggle.blur();
+  });
   function showViewOnly(active) {
     document.body.classList.toggle('view-only',active);
     viewToggle.setAttribute('aria-pressed',String(active));
@@ -1372,18 +1389,23 @@ function start() {
   daylight.shadow.bias=-0.00042;
   scene.add(daylight,daylight.target);
   const resize=()=>{
-    camera.aspect=view.clientWidth/view.clientHeight;
-    camera.updateProjectionMatrix();
-    renderer.setSize(view.clientWidth,view.clientHeight,false);
+    const width=view.clientWidth,height=view.clientHeight;
+    if (!width||!height) return;
+    const rad=THREE.MathUtils.degToRad;
+    const deg=THREE.MathUtils.radToDeg;
+    const zoom=Math.tan(rad(camera.fov)/2)/Math.tan(rad(baseFov)/2);
+    camera.aspect=width/height;
+    baseFov=THREE.MathUtils.clamp(deg(2*Math.atan(Math.tan(rad(78)/2)/camera.aspect)),38,77);
+    setFov(deg(2*Math.atan(Math.tan(rad(baseFov)/2)*zoom)));
+    renderer.setSize(width,height,false);
     renderer.shadowMap.needsUpdate=true;
   };
-  window.addEventListener('resize',resize);
+  new ResizeObserver(resize).observe(view);
   resize();
   installControls();
   setLight('noon');
   go(0,rooms[0].length-1);
   locationLabel.textContent='玄関ポーチ · 扉をタップ';
-  if (view.clientWidth<660) setFov(77);
   let last=performance.now();
   let previousFrame="";
   renderer.setAnimationLoop(now=>{
