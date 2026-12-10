@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>相模台3丁目 | 3D内覧</title>
+<link rel="stylesheet" href="viewer/viewer.css">
+<script defer src="viewer/three.min.js"></script>
+<script defer src="viewer/house-data.js"></script>
+<script defer src="viewer/viewer.js"></script>
+</head>
+<body>
+<main id="view" aria-label="住宅の3D内覧"></main>
+<header>
+  <div><p>中古戸建て / 5LDK＋納戸</p><h1>相模台3丁目</h1></div>
+  <a id="plan-link" href="floor-plan.jpg" target="_blank" rel="noopener">間取り図 ↗</a>
+</header>
+<section id="controls" aria-label="内覧操作">
+  <div class="levels" aria-label="階の切替">
+    <button data-floor="0" aria-pressed="true">1階</button><button data-floor="1" aria-pressed="false">2階</button><button data-floor="2" aria-pressed="false">3階</button>
+  </div>
+  <label>移動先 <select id="room" aria-label="移動先"></select></label>
+  <label>日当たり <select id="light" aria-label="日当たり"><option value="morning">午前</option><option value="noon" selected>正午</option><option value="late">午後</option><option value="cloud">曇り</option></select></label>
+  <div id="stairs" class="levels" aria-label="階段で移動"></div>
+  <canvas id="map" width="146" height="186" aria-label="現在の階の間取り図。タップで移動"></canvas>
+</section>
+<div id="touch" aria-label="移動">
+  <button data-key="KeyA" aria-label="左へ">←</button>
+  <button data-key="KeyW" aria-label="前へ">↑</button>
+  <button data-key="KeyS" aria-label="後ろへ">↓</button>
+  <button data-key="KeyD" aria-label="右へ">→</button>
+</div>
+<footer>
+  <span id="location" aria-live="polite"></span><span>床・間取り図をタップして移動 ・ ドラッグで見回す</span>
+  <details><summary>再現の範囲</summary><p>2社の掲載間取りと内外観写真を照合しました。窓の高さと実寸、写真で確認しにくい面の仕様は推定です。日射には周辺建物の影を含みません。</p><a href="https://www.arthousing.net/bk/52193/" target="_blank" rel="noopener">アートハウジング ↗</a> · <a href="https://www.century21.jp/kodate/kanagawa/14153/detail/074201-157513" target="_blank" rel="noopener">センチュリー21 ↗</a></details>
+</footer>
+<noscript>内覧ビューアにはJavaScriptが必要です。</noscript>
+</body>
+</html>
