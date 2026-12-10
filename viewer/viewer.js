@@ -37,12 +37,13 @@ if (hosted) planLink.href=sourcePlan;
 else plan.addEventListener('error',()=>{ plan.src=sourcePlan; planLink.href=sourcePlan; },{once:true});
 plan.src = hosted ? sourcePlan : 'floor-plan.jpg';
 let route = [];
+let routeFacing = false;
 let autoStair = null;
 let pinching = false;
 
 const rooms = [
-  [['玄関',24,239,0],['リビング・ダイニング',94,161,3.02],['キッチン',61,89,0],
-   ['洗面脱衣室',70,42,0],['浴室',31,47,0.61],['階段下',133,145,0],['トイレ',108,31,0]],
+  [['玄関',24,239,0],['リビング・ダイニング',94,161,3.02],['キッチン',67,94,2.34],
+   ['洗面脱衣室',70,42,0],['浴室',31,47,0.61],['階段下',133,145,0],['トイレ',109,30,0]],
   [['洋室 約6.8帖',40,174,2.88],['和室 約7帖',46,70,0.9],['ホール',109,72,-1],
    ['洋室 約5.3帖',112,223,2.5],['階段下',133,147,0],['バルコニー',56,267,3.14],['トイレ',132,29,0]],
   [['洋室 約9帖',58,112,2.98],['洋室 約6.5帖',68,42,0.78],['ホール',108,112,0],
@@ -114,7 +115,7 @@ function grain(color, variation, weave = false) {
 const roomPatches=[
   [0,0,137,146,254,106,225,0.80], [0,0,63,96,135,28,95,0.39],
   [0,0,0,45,61,22,28,0.26], [0,47,0,95,61,70,19,0.27],
-  [0,98,0,120,48,110,19,0.19],
+  [0,98,0,119,39,109,18,0.19],
   [1,0,0,71,108,27,40,0.52], [1,0,157,71,254,49,225,0.56],
   [1,74,181,145,254,120,227,0.49], [1,97,0,145,60,128,24,0.23],
   [2,0,0,119,60,48,21,0.56], [2,0,89,96,190,53,163,0.73],
@@ -338,13 +339,16 @@ const cabinetStone=material('#ffffff',{map:grain([126,124,119],28),roughness:0.6
 const worktop=material('#f4f3ee',{roughness:0.40,envMapIntensity:0.4});
 const hood=material('#d4d6d4',{roughness:0.38,metalness:0.28,envMapIntensity:0.50});
 box(1,112,65,132,0.038,0.86,cabinetStone);
-box(0.75,111.4,66.5,133.4,0.86,0.9,worktop);
+box(0.75,111.4,66.5,130.15,0.86,0.9,worktop);
+box(25,130.8,68,133.2,0.012,1.095,mats.wall);
+box(24.75,130.2,68.3,134.22,1.095,1.138,mats.wood);
+collisions[0].push([1,111.4,66.5,132],[25,130.8,68,133.2],[3,63,69,79]);
 box(4,114,26,129,0.905,0.925,mats.frame);
 box(34,114,58,130,0.903,0.914,hood);
 box(52,116,54,118,0.918,1.105,hood);
 box(51.6,115.1,54.35,118.8,1.10,1.122,hood);
-box(3,64,62,78,0.038,0.83,cabinetStone);
-box(2.5,63.8,62.7,79,0.83,0.873,worktop);
+box(3,64,69,78,0.038,0.83,cabinetStone);
+box(2.5,63.8,69.7,79,0.83,0.873,worktop);
 box(3,64,62,75.5,1.85,2.41,cabinetStone);
 box(3,111,30,128,1.61,1.74,hood);
 box(7,111.4,25,120,1.743,2.415,hood);
@@ -451,8 +455,8 @@ doorway(0,'h',255,9,20,{side:1,finish:'glass',frame:false,label:'玄関の子扉
 doorway(0,'h',255,20,42,{pivot:'end',side:1,finish:'glass',frame:false,label:'玄関の扉'});
 doorway(0,'v',47,191,214,{side:1,finish:'glass',label:'LDKの扉'});
 doorway(0,'v',46,30,50,{type:'fold',side:-1,finish:'white',label:'浴室の折れ戸'});
-doorway(0,'v',96,24,59,{type:'slide',side:1,finish:'white',label:'洗面室の引き戸'});
-doorway(0,'h',40,99,116,{side:1,finish:'wood',label:'1階トイレの扉'});
+doorway(0,'v',96,39,59,{type:'slide',side:-1,finish:'white',label:'洗面室の引き戸'});
+doorway(0,'h',39,101,116,{side:1,finish:'wood',label:'1階トイレの扉'});
 doorway(0,'h',40,125,143,{type:'fold',side:1,finish:'wood',label:'1階北側収納の折れ戸'});
 doorway(0,'v',121,63,78,{side:-1,finish:'wood',label:'1階ホール収納の扉'});
 doorway(1,'v',72,66,93,{type:'slide',side:1,finish:'white',label:'和室の引き戸'});
@@ -525,7 +529,7 @@ for (const [f,x,z,width] of [[0,47,3,27],[1,98,3,17]]) {
   box(x+1,z+0.1,x+width-1,z+1.3,y+1.04,y+1.83,mirror);
   collisions[f].push([x-0.45,z,x+width+0.45,z+14]);
 }
-for (const [f,x,z] of [[0,111,7],[1,133,7]]) {
+for (const [f,x,z] of [[0,108,6],[1,133,7]]) {
   const y=f*rise;
   box(x-4.2,z-3,x+4.2,z+2.4,y+0.36,y+0.74,porcelain);
   oval(x,z+9,y+0.17,0.128,0.167,0.20,porcelain);
@@ -717,7 +721,7 @@ function findPath(f,from,to) {
   return smoothed;
 }
 
-function walkTo(x,z) {
+function walkTo(x,z,faceTravel=false) {
   if (Math.abs(camera.position.y-eye-floor*rise)>0.09) return false;
   const from=new THREE.Vector2(camera.position.x/unit,camera.position.z/unit);
   const path=findPath(floor,from,new THREE.Vector2(x,z));
@@ -726,6 +730,7 @@ function walkTo(x,z) {
     return false;
   }
   route=path;
+  routeFacing=faceTravel;
   autoStair=null;
   return true;
 }
@@ -737,9 +742,34 @@ function takeStairs(destination) {
   const up=destination>floor;
   const start=up?low+5:high-5;
   const finish=up?high-5:low+5;
-  if (!walkTo(133,start)) return;
+  if (!walkTo(133,start,true)) return;
   autoStair={destination,flight,start,finish,progress:0};
   locationLabel.textContent=`階段で${destination+1}階へ`;
+}
+
+function turnTowards(target,dt) {
+  const angle=Math.atan2(Math.sin(target-yaw),Math.cos(target-yaw));
+  const eased=angle*(-Math.expm1(-dt*4.2));
+  yaw+=THREE.MathUtils.clamp(eased,-dt*1.38,dt*1.38);
+  pitch+=(-0.14-pitch)*(-Math.expm1(-dt*2.2));
+  camera.rotation.set(pitch,yaw,0);
+  return Math.abs(angle);
+}
+
+function routeHeading() {
+  const origin=new THREE.Vector2(camera.position.x/unit,camera.position.z/unit);
+  let previous=origin;
+  let distanceLeft=12;
+  for (const next of route) {
+    const length=previous.distanceTo(next);
+    if (length>=distanceLeft) {
+      previous=previous.clone().lerp(next,distanceLeft/length);
+      break;
+    }
+    previous=next;
+    distanceLeft-=length;
+  }
+  return Math.atan2(origin.x-previous.x,origin.y-previous.y);
 }
 
 function followRoute(dt) {
@@ -747,7 +777,9 @@ function followRoute(dt) {
     const next=route[0];
     const dx=next.x*unit-camera.position.x, dz=next.y*unit-camera.position.z;
     const d=Math.hypot(dx,dz);
-    const step=1.85*dt;
+    const turn=routeFacing&&d>0.015?turnTowards(routeHeading(),dt):0;
+    const speed=1.85*(1-0.78*THREE.MathUtils.smoothstep(turn,0.45,1.9));
+    const step=speed*dt;
     if (d<=step) {
       camera.position.x=next.x*unit;
       camera.position.z=next.y*unit;
@@ -765,8 +797,7 @@ function followRoute(dt) {
     const y=(stair.flight+THREE.MathUtils.clamp((low-z)/(low-high),0,1))*rise;
     camera.position.set(133*unit,eye+y,z*unit);
     const direction=stair.destination===stair.flight+1?0:Math.PI;
-    yaw+=Math.atan2(Math.sin(direction-yaw),Math.cos(direction-yaw))*Math.min(1,dt*6);
-    camera.rotation.set(pitch,yaw,0);
+    turnTowards(direction,dt);
     if (stair.progress>=1) {
       markFloor(stair.destination);
       autoStair=null;
@@ -866,7 +897,7 @@ function tapMap(event) {
   for (let r=3;r<=14;r+=3) for (let i=0;i<8;i++) {
     candidates.push(new THREE.Vector2(x+r*Math.cos(i*Math.PI/4),z+r*Math.sin(i*Math.PI/4)));
   }
-  for (const p of candidates) if (walkable(floor,p.x,p.y) && walkTo(p.x,p.y)) return;
+  for (const p of candidates) if (walkable(floor,p.x,p.y) && walkTo(p.x,p.y,true)) return;
 }
 
 function installControls() {
