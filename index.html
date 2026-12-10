@@ -5,11 +5,11 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#202522">
 <title>相模台3丁目 | 3D内覧</title>
-<link rel="stylesheet" href="viewer/viewer.css?v=20261210-walk">
+<link rel="stylesheet" href="viewer/viewer.css?v=20261210-mobile">
 <script defer src="viewer/three.min.js"></script>
-<script defer src="viewer/house-data.js?v=20261210-walk"></script>
-<script defer src="viewer/reflector.js?v=20261210-walk"></script>
-<script defer src="viewer/viewer.js?v=20261210-walk"></script>
+<script defer src="viewer/house-data.js?v=20261210-mobile"></script>
+<script defer src="viewer/reflector.js?v=20261210-mobile"></script>
+<script defer src="viewer/viewer.js?v=20261210-mobile"></script>
 </head>
 <body>
 <main id="view" aria-label="住宅の3D内覧"></main>
@@ -20,7 +20,15 @@
     <button id="view-toggle" type="button" aria-pressed="false">鑑賞</button>
   </div>
 </header>
+<button id="sheet-backdrop" type="button" aria-label="パネルを閉じる" hidden></button>
+<nav id="mobile-tools" aria-label="内覧メニュー">
+  <button type="button" data-mobile-panel="controls" aria-controls="controls" aria-expanded="false"><strong id="mobile-floor">1階</strong><span>階・部屋</span></button>
+  <button type="button" data-mobile-panel="map" aria-controls="map-panel" aria-expanded="false"><span>間取り</span></button>
+  <button type="button" data-mobile-panel="directions" aria-controls="touch" aria-expanded="false"><span>方向キー</span></button>
+  <button type="button" id="mobile-view"><span>鑑賞</span></button>
+</nav>
 <section id="controls" aria-label="内覧操作">
+  <div class="mobile-sheet-head"><strong>内覧操作</strong><button type="button" data-close-sheet aria-label="内覧操作を閉じる">閉じる</button></div>
   <div class="dock-head">
     <span id="location" aria-live="polite">1階</span>
     <div class="levels" aria-label="階の切替">
@@ -35,11 +43,12 @@
     <div id="stairs" class="levels" aria-label="階段で移動"></div>
     <button id="wide-toggle" type="button" aria-pressed="false">横長表示</button>
   </div>
+  <details class="viewer-help"><summary>操作と出典</summary><div><p>床・間取りをタップして移動できます。ドアをタップすると開閉します。ドラッグで見回し、ピンチまたはホイールで画角を調整します。「鑑賞」で操作パネルを隠せます。スマホでは下のメニューから間取りや階を選べます。</p><p>掲載写真・図面を参考にした近似モデルです。窓の寸法、仕上げ、日射は推定を含みます。</p><a href="https://www.arthousing.net/bk/52193/" target="_blank" rel="noopener">アートハウジング ↗</a><a href="https://www.rehouse.co.jp/buy/kodate/bkdetail/F80BGB59/" target="_blank" rel="noopener">三井のリハウス掲載写真 ↗</a></div></details>
 </section>
 <aside id="map-panel" hidden aria-label="間取り図">
-  <div class="panel-head"><span>間取り図</span><a id="plan-link" href="floor-plan.jpg" target="_blank" rel="noopener">原図 ↗</a></div>
+  <div class="panel-head"><span>間取り図</span><div class="panel-actions"><a id="plan-link" href="floor-plan.jpg" target="_blank" rel="noopener">原図 ↗</a><button type="button" data-close-sheet aria-label="間取り図を閉じる">閉じる</button></div></div>
   <canvas id="map" width="290" height="290" aria-label="現在の階の間取り図。タップで移動"></canvas>
-  <p>行きたい場所をタップ</p>
+  <p id="map-hint" aria-live="polite">行きたい場所をタップ</p>
 </aside>
 <div id="touch" aria-label="移動">
   <button data-key="KeyW" aria-label="前へ">↑</button>
@@ -49,7 +58,7 @@
 </div>
 <footer>
   <span class="controls-hint">ドラッグで見回す <span>·</span> 床を選んで移動</span>
-  <details><summary>操作と出典</summary><div><p>床・間取りをタップして移動できます。ドアをタップすると開閉します。ドラッグで見回し、ピンチまたはホイールで画角を調整します。「鑑賞」で操作パネルを隠せます。スマホの縦持ちでは「横長表示」で左右を広く見渡せます。</p><p>掲載写真・図面を参考にした近似モデルです。窓の寸法、仕上げ、日射は推定を含みます。</p><a href="https://www.arthousing.net/bk/52193/" target="_blank" rel="noopener">アートハウジング ↗</a><a href="https://www.rehouse.co.jp/buy/kodate/bkdetail/F80BGB59/" target="_blank" rel="noopener">三井のリハウス掲載写真 ↗</a></div></details>
+
 </footer>
 <noscript>内覧ビューアにはJavaScriptが必要です。</noscript>
 </body>

@@ -31,6 +31,10 @@ const mapPanel = document.querySelector('#map-panel');
 const mapToggle = document.querySelector('#map-toggle');
 const viewToggle = document.querySelector('#view-toggle');
 const wideToggle = document.querySelector('#wide-toggle');
+const mobileUi=window.matchMedia('(max-width: 660px), (max-height: 490px) and (pointer: coarse)');
+const mobilePanels=[...document.querySelectorAll('[data-mobile-panel]')];
+const sheetBackdrop=document.querySelector('#sheet-backdrop');
+const mapHint=document.querySelector('#map-hint');
 let baseFov=68;
 const plan = new Image();
 const sourcePlan = 'https://www.arthousing.net/sys/ielove/upload/52193_2.jpg';
@@ -845,16 +849,35 @@ function setLight(mode) {
   renderer.shadowMap.needsUpdate=true;
 }
 
+function setMobilePanel(panel='') {
+  document.body.dataset.panel=panel;
+  for (const button of mobilePanels) {
+    button.setAttribute('aria-expanded',String(button.dataset.mobilePanel===panel));
+  }
+  sheetBackdrop.hidden=panel!=='map'&&panel!=='controls';
+  mapPanel.hidden=panel!=='map';
+  mapToggle.setAttribute('aria-expanded',String(!mapPanel.hidden));
+  if (panel==='map') {
+    mapHint.textContent='行きたい場所をタップ';
+    drawMap();
+  }
+}
+
+function dismissMobilePanel() {
+  if (mobileUi.matches) setMobilePanel();
+}
+
 function markFloor(f) {
   if (roomSelect.dataset.floor === String(f)) return;
   floor=f;
+  document.querySelector('#mobile-floor').textContent=`${f+1}階`;
   levels.forEach((button,i)=>button.setAttribute('aria-pressed',String(i===f)));
   roomSelect.dataset.floor=String(f);
   roomSelect.replaceChildren(new Option('移動先を選択',''),...rooms[f].map(([name],i)=>new Option(name,i)));
   document.querySelector('#stairs').replaceChildren(...[f-1,f+1].filter(dest=>dest>=0&&dest<=2).map(dest=>{
     const button=document.createElement('button');
     button.textContent=`階段 ${dest>f?'↑':'↓'} ${dest+1}階`;
-    button.addEventListener('click',()=>{ takeStairs(dest); button.blur(); });
+    button.addEventListener('click',()=>{ if (takeStairs(dest)) dismissMobilePanel(); button.blur(); });
     return button;
   }));
   locationLabel.textContent=`${f+1}階`;
@@ -1050,6 +1073,7 @@ function takeStairs(destination) {
   if (!walkTo(133,start,true)) return;
   autoStair={destination,flight,start,finish,progress:0};
   locationLabel.textContent=`階段で${destination+1}階へ`;
+  return true;
 }
 
 function turnTowards(target,dt) {
@@ -1152,6 +1176,14 @@ function mapGeometry() {
 }
 
 function drawMap() {
+  const density=Math.min(2,window.devicePixelRatio||1);
+  const widthPixels=Math.round(map.clientWidth*density);
+  const heightPixels=Math.round(map.clientHeight*density);
+  if (!widthPixels||!heightPixels) return;
+  if (map.width!==widthPixels||map.height!==heightPixels) {
+    map.width=widthPixels;
+    map.height=heightPixels;
+  }
   const ctx=map.getContext('2d');
   const {depth,width,left}=mapGeometry();
   const scale=map.height/depth;
@@ -1199,7 +1231,8 @@ function tapMap(event) {
   const z=(event.clientY-bounds.top)*depth/bounds.height;
   if (x<0||x>146||z<0||z>depth) return;
   if (x>=122&&z>=83&&z<=133&&floor<2) {
-    takeStairs(floor+1);
+    if (takeStairs(floor+1)) dismissMobilePanel();
+    else mapHint.textContent='階段まで通れる場所を先に選んでください';
     return;
   }
   // Utility labels and wall edges often lie just off the walkable surface.
@@ -1207,19 +1240,37 @@ function tapMap(event) {
   for (let r=3;r<=14;r+=3) for (let i=0;i<8;i++) {
     candidates.push(new THREE.Vector2(x+r*Math.cos(i*Math.PI/4),z+r*Math.sin(i*Math.PI/4)));
   }
-  for (const p of candidates) if (walkable(floor,p.x,p.y) && walkTo(p.x,p.y,true)) return;
+  for (const p of candidates) if (walkable(floor,p.x,p.y) && walkTo(p.x,p.y,true)) {
+    dismissMobilePanel();
+    return;
+  }
+  mapHint.textContent='通れる床をタップしてください';
 }
 
 function installControls() {
   const canvas=renderer.domElement;
   map.addEventListener('click',tapMap);
+  for (const button of mobilePanels) button.addEventListener('click',()=>{
+    const name=button.dataset.mobilePanel;
+    setMobilePanel(document.body.dataset.panel===name?'':name);
+  });
+  for (const button of document.querySelectorAll('[data-close-sheet], #sheet-backdrop')) {
+    button.addEventListener('click',()=>{
+      const opener=mobilePanels.find(item=>item.dataset.mobilePanel===document.body.dataset.panel);
+      dismissMobilePanel();
+      opener?.focus({preventScroll:true});
+    });
+  }
+  mobileUi.addEventListener('change',()=>setMobilePanel());
   wideToggle.addEventListener('click',()=>{
     const wide=document.body.classList.toggle('wide-view');
     wideToggle.setAttribute('aria-pressed',String(wide));
     wideToggle.textContent=wide?'全面表示':'横長表示';
+    dismissMobilePanel();
     wideToggle.blur();
   });
   function showViewOnly(active) {
+    dismissMobilePanel();
     document.body.classList.toggle('view-only',active);
     viewToggle.setAttribute('aria-pressed',String(active));
     viewToggle.textContent=active?'操作を表示':'鑑賞';
@@ -1228,10 +1279,17 @@ function installControls() {
     showViewOnly(!document.body.classList.contains('view-only'));
     viewToggle.blur();
   });
+  document.querySelector('#mobile-view').addEventListener('click',()=>showViewOnly(true));
   window.addEventListener('keydown',event=>{
-    if (event.key==='Escape'&&document.body.classList.contains('view-only')) showViewOnly(false);
+    if (event.key!=='Escape') return;
+    if (document.body.classList.contains('view-only')) showViewOnly(false);
+    else dismissMobilePanel();
   });
   mapToggle.addEventListener('click',()=>{
+    if (mobileUi.matches) {
+      setMobilePanel(document.body.dataset.panel==='map'?'':'map');
+      return;
+    }
     mapPanel.hidden=!mapPanel.hidden;
     mapToggle.setAttribute('aria-expanded',String(!mapPanel.hidden));
     if (!mapPanel.hidden) drawMap();
@@ -1300,7 +1358,7 @@ function installControls() {
       }
     });
   }
-  levels.forEach((button,i)=>button.addEventListener('click',()=>{switchFloor(i); button.blur();}));
+  levels.forEach((button,i)=>button.addEventListener('click',()=>{switchFloor(i); dismissMobilePanel(); button.blur();}));
   roomSelect.addEventListener('change',()=>{
     if (roomSelect.value==='') return;
     const index=Number(roomSelect.value);
@@ -1314,9 +1372,10 @@ function installControls() {
         autoStair=null;
       } else walkTo(x,z,true);
     } else go(floor,index);
+    dismissMobilePanel();
     roomSelect.blur();
   });
-  document.querySelector('#light').addEventListener('change',event=>{setLight(event.target.value); event.target.blur();});
+  document.querySelector('#light').addEventListener('change',event=>{setLight(event.target.value); dismissMobilePanel(); event.target.blur();});
 }
 
 function daylightReflections() {
