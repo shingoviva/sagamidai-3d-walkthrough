@@ -42,7 +42,7 @@ let pinching = false;
 
 const rooms = [
   [['玄関',24,239,0],['リビング・ダイニング',94,161,3.02],['キッチン',61,89,0],
-   ['洗面脱衣室',70,42,0],['浴室',31,47,0.61],['階段下',133,145,0],['トイレ',108,44,0]],
+   ['洗面脱衣室',70,42,0],['浴室',31,47,0.61],['階段下',133,145,0],['トイレ',108,31,0]],
   [['洋室 約6.8帖',40,174,2.88],['和室 約7帖',46,70,0.9],['ホール',109,72,-1],
    ['洋室 約5.3帖',112,223,2.5],['階段下',133,147,0],['バルコニー',56,267,3.14],['トイレ',132,29,0]],
   [['洋室 約9帖',58,112,2.98],['洋室 約6.5帖',68,42,0.78],['ホール',108,112,0],
@@ -332,12 +332,6 @@ for (let f=0;f<flights.length;f++) {
   rail.receiveShadow=false;
 }
 
-// Frosted balcony door on the storeroom, shown swung outward.
-for (const z of [191,211]) box(117.6,z,119.7,z+1,2*rise,2*rise+2.02,mats.frame);
-for (const y of [2*rise,2*rise+1.97]) box(117.6,192,119.7,211,y,y+0.05,mats.frame);
-box(118.2,192,119.1,211,2*rise+0.05,2*rise+1.97,mats.frost,false);
-box(117.5,191,119.8,211,2*rise+0.46,2*rise+0.493,mats.frame);
-
 // Fittings and finishes observed in the listing photos.
 box(0,0,146,191,3*rise,3*rise+0.15,mats.roof);
 const cabinetStone=material('#ffffff',{map:grain([126,124,119],28),roughness:0.64});
@@ -385,46 +379,90 @@ function oval(x,z,height,width,thickness,depth,mat) {
   scene.add(mesh);
 }
 
-// Full-depth door openings are lined with jambs and have wall above the lintel.
-// Door leaves are parked open along their adjoining wall for the walkthrough.
-function doorway(f,dir,at,a,b,hinge,finish,leaf=true) {
-  const y=f*rise;
-  wallSpan(dir,at,a,b,y+2.04,y+ceiling,mats.wall,3.08);
-  wallSpan(dir,at,a,b,y+2.01,y+2.055,jamb,3.85);
-  for (const pos of [a,b-0.85]) wallSpan(dir,at,pos,pos+0.85,y+0.009,y+2.009,jamb,3.81);
-  if (!leaf) return;
-  const side=hinge>0?b-1.4:a+1.4;
-  const dirSign=hinge>0?-1:1;
-  const span=b-a-2.7;
-  const x=dir==='h'?side:at+dirSign*span/2;
-  const z=dir==='v'?side:at+dirSign*span/2;
-  const alongX=dir==='v';
-  const panel=(offset,length,bottom,top,mat,width=1.05)=>alongX
-    ?box(x+offset-length/2,z-width/2,x+offset+length/2,z+width/2,y+bottom,y+top,mat)
-    :box(x-width/2,z+offset-length/2,x+width/2,z+offset+length/2,y+bottom,y+top,mat);
-  if (finish==='glass') {
-    panel(-span/2+0.65,1.3,0.027,1.99,doorWood);
-    panel(span/2-0.65,1.3,0.027,1.99,doorWood);
-    panel(0,span-2.6,0.12,1.94,mats.frost,0.42);
-    panel(0,1.2,0.085,1.95,doorWood);
-    for (const h of [0.03,0.38,0.775,1.17,1.565,1.93]) panel(0,span-2.6,h,h+0.051,doorWood);
-  } else {
-    panel(0,span,0.025,1.99,finish==='bath'?porcelain:doorWood);
+// Openings traced from the two plan drawings. For hinged leaves, the pivot and
+// swing side are independent. The positions of sliding leaves are their pockets.
+const doors = [];
+function doorway(f, dir, fixed, start, end, options) {
+  const {type='hinge', pivot='start', side=1, finish='wood', frame=true, label} = options;
+  const level=f*rise;
+  if (frame) {
+    wallSpan(dir,fixed,start,end,level+2.035,level+ceiling,mats.wall,3.08);
+    wallSpan(dir,fixed,start,end,level+2.01,level+2.052,jamb,3.85);
+    for (const pos of [start,end-0.85]) wallSpan(dir,fixed,pos,pos+0.85,level+0.01,level+2.01,jamb,3.81);
   }
-  panel(dirSign*(span/2-3.1),2.2,0.91,0.953,metal,1.85);
+
+  const isHorizontal=dir==='h';
+  const sign=pivot==='end'?-1:1;
+  const anchor=(sign===1?start:end)+sign*0.65;
+  const span=end-start-1.3;
+  const width=type==='fold'?span*0.5:span;
+  const closedAngle=isHorizontal ? (sign===1?0:Math.PI) : (sign===1?-Math.PI/2:Math.PI/2);
+  const openAngle=isHorizontal ? -side*Math.PI/2 : (side===1?0:Math.PI);
+  const leaf=new THREE.Group();
+  const closed=new THREE.Vector3((isHorizontal?anchor:fixed)*unit,0,(isHorizontal?fixed:anchor)*unit);
+  const open=closed.clone();
+  if (type==='slide') {
+    open.x+=(isHorizontal?side*span:2.35)*unit;
+    open.z+=(isHorizontal?2.35:side*span)*unit;
+    closed.x+=(isHorizontal?0:2.35)*unit;
+    closed.z+=(isHorizontal?2.35:0)*unit;
+  }
+  const delta=type==='slide'?0:Math.atan2(Math.sin(openAngle-closedAngle),Math.cos(openAngle-closedAngle));
+  const door={floor:f,dir,fixed,start,end,label,leaf,closed,open,closedAngle,delta,
+    span,width,type,amount:1,target:1};
+  function part(a,b,y1,y2,mat,thickness=1.05,parent=leaf) {
+    const mesh=box(a,-thickness/2,b,thickness/2,level+y1,level+y2,mat);
+    if (!mesh) return;
+    mesh.userData.door=door;
+    parent.add(mesh);
+  }
+  if (finish==='glass') {
+    part(0,1.05,0.022,1.995,doorWood);
+    part(width-1.05,width,0.022,1.995,doorWood);
+    part(1.05,width-1.05,0.09,1.95,mats.frost,0.43);
+    for (const h of [0.026,0.47,0.96,1.45,1.943]) part(1.05,width-1.05,h,h+0.052,doorWood);
+    if (width>18) part(width/2-0.48,width/2+0.48,0.08,1.944,doorWood);
+  } else {
+    part(0,width,0.026,1.995,finish==='white'?porcelain:doorWood);
+  }
+  part(width-2.9,width-1.2,0.94,0.973,metal,1.8);
+  if (type==='fold') {
+    const panel=new THREE.Group();
+    panel.position.x=width*unit;
+    part(0.15,width-0.16,0.026,1.995,finish==='white'?porcelain:doorWood,0.8,panel);
+    leaf.add(panel);
+    door.panel=panel;
+  }
+  scene.add(leaf);
+  doors.push(door);
+  positionDoor(door);
 }
 
-doorway(0,'h',255,9,42,-1,'glass');
-doorway(0,'v',47,191,214,1,'glass');
-doorway(0,'v',46,37,56,-1,'bath',false);
-doorway(0,'v',96,36,59,-1,'wood',false);
-doorway(1,'v',72,47,76,-1,'wood',false);
-doorway(1,'v',72,132,153,-1,'wood',false);
-doorway(1,'h',157,75,96,-1,'wood',false);
-doorway(1,'h',40,104,125,-1,'wood',false);
-doorway(2,'h',61,97,119,1,'wood',false);
-doorway(2,'v',97,90,113,1,'wood',false);
-doorway(2,'h',135,98,119,-1,'wood',false);
+function positionDoor(door) {
+  door.leaf.position.copy(door.closed).lerp(door.open,door.amount);
+  door.leaf.rotation.y=door.closedAngle+door.delta*door.amount;
+  if (door.panel) door.panel.rotation.y=-door.delta*door.amount*1.91;
+}
+
+wallSpan('h',255,9,42,2.035,ceiling,mats.wall,3.08);
+wallSpan('h',255,9,42,2.01,2.052,jamb,3.85);
+for (const x of [9,41.15]) wallSpan('h',255,x,x+0.85,0.01,2.01,jamb,3.81);
+doorway(0,'h',255,9,20,{side:1,finish:'glass',frame:false,label:'玄関の子扉'});
+doorway(0,'h',255,20,42,{pivot:'end',side:1,finish:'glass',frame:false,label:'玄関の扉'});
+doorway(0,'v',47,191,214,{side:1,finish:'glass',label:'LDKの扉'});
+doorway(0,'v',46,30,50,{type:'fold',side:-1,finish:'white',label:'浴室の折れ戸'});
+doorway(0,'v',96,24,59,{type:'slide',side:1,finish:'white',label:'洗面室の引き戸'});
+doorway(0,'h',40,99,116,{side:1,finish:'wood',label:'1階トイレの扉'});
+doorway(0,'h',40,125,143,{type:'fold',side:1,finish:'wood',label:'1階北側収納の折れ戸'});
+doorway(0,'v',121,63,78,{side:-1,finish:'wood',label:'1階ホール収納の扉'});
+doorway(1,'v',72,66,93,{type:'slide',side:1,finish:'white',label:'和室の引き戸'});
+doorway(1,'v',72,132,153,{side:-1,label:'6.8帖洋室の扉'});
+doorway(1,'h',157,75,96,{side:1,label:'5.3帖洋室の扉'});
+doorway(1,'v',117,18,34,{side:-1,label:'2階トイレの扉'});
+doorway(2,'h',61,98,119,{type:'slide',side:-1,label:'6.5帖洋室の引き戸'});
+doorway(2,'v',97,90,113,{pivot:'end',side:-1,label:'9帖洋室の扉'});
+doorway(2,'h',135,98,119,{type:'slide',side:1,label:'書斎の引き戸'});
+doorway(2,'h',191,97,119,{pivot:'end',side:1,finish:'glass',label:'書斎バルコニーの扉'});
 
 function closet(f,dir,front,a,b,back,style) {
   const y=f*rise;
@@ -564,7 +602,13 @@ function blocked(f,x,z) {
   if (x<2 || x>144 || z<2 || z>maxZ) return true;
   if (f===0 && z>257 && x>48) return true;
   if (f===1 && x>=97 && x<121 && z>82 && z<135) return true;
-  return collisions[f].some(([a,b,c,d]) => x+radius>a && x-radius<c && z+radius>b && z-radius<d);
+  if (collisions[f].some(([a,b,c,d]) => x+radius>a && x-radius<c && z+radius>b && z-radius<d)) return true;
+  return doors.some(door=>{
+    if (door.floor!==f || door.amount>=0.99) return false;
+    const cross=door.dir==='h'?z:x;
+    const length=door.dir==='h'?x:z;
+    return Math.abs(cross-door.fixed)<radius+1 && length>door.start-radius && length<door.end+radius;
+  });
 }
 
 // Follow the stair treads in either direction, with the actual floor groups changing at the landings.
@@ -735,11 +779,20 @@ function tapSurface(event) {
   picker.setFromCamera(new THREE.Vector2(
     (event.clientX-bounds.left)/bounds.width*2-1,
     1-(event.clientY-bounds.top)/bounds.height*2),camera);
-  const hit=picker.intersectObjects(scene.children,false).find(({object})=>object.visible &&
-    object.material!==mats.pane && object.material!==mats.frost && object.material!==mats.shoji);
+  const hit=picker.intersectObjects(scene.children,true).find(({object})=>object.visible &&
+    (object.userData.door || (object.material!==mats.pane && object.material!==mats.frost && object.material!==mats.shoji)));
   if (!hit) return;
-  const {targetFloor,flight}=hit.object.userData;
-  if (flight!==undefined && (floor===flight||floor===flight+1)) {
+  const {targetFloor,flight,door}=hit.object.userData;
+  if (door && door.floor===floor && hit.distance<3.65) {
+    const closing=door.target===1;
+    const cross=door.dir==='h'?camera.position.z/unit:camera.position.x/unit;
+    const length=door.dir==='h'?camera.position.x/unit:camera.position.z/unit;
+    if (closing && Math.abs(cross-door.fixed)<7 && length>door.start-3 && length<door.end+3) return;
+    door.target=closing?0:1;
+    route=[];
+    autoStair=null;
+    locationLabel.textContent=door.label;
+  } else if (flight!==undefined && (floor===flight||floor===flight+1)) {
     takeStairs(floor===flight?floor+1:floor-1);
   } else if (targetFloor===floor && hit.face.normal.y>0.9) {
     walkTo(hit.point.x/unit,hit.point.z/unit);
@@ -960,6 +1013,14 @@ function start() {
     if (!mapPanel.hidden) drawMap();
     last=now;
     const frame=[camera.position.x,camera.position.y,camera.position.z,yaw,pitch,camera.fov,camera.aspect].join(',');
+    let animated=false;
+    for (const door of doors) if (door.amount!==door.target) {
+      const difference=door.target-door.amount;
+      door.amount+=Math.sign(difference)*Math.min(Math.abs(difference),dt*2.9);
+      positionDoor(door);
+      animated=true;
+    }
+    if (animated) renderer.shadowMap.needsUpdate=true;
     if (frame!==previousFrame || renderer.shadowMap.needsUpdate) {
       renderer.render(scene,camera);
       previousFrame=frame;
