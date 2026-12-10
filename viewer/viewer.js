@@ -39,6 +39,7 @@ plan.src = hosted ? sourcePlan : 'floor-plan.jpg';
 let route = [];
 let routeFacing = false;
 let doorArrival = null;
+const floorViews = new Map();
 let autoStair = null;
 let pinching = false;
 
@@ -169,7 +170,8 @@ float h=mod(vHousePosition.y+0.002,2.7);
 vec2 fill=vec2(0.0);
 ${patches}
 float indirect=fill.x*houseBounce*(0.46+0.54*exp(-h*0.36));
-float occlusion=1.0-fill.y*(0.21+0.12*exp(-h*4.0));
+float occlusion=1.0-fill.y*(0.22+0.14*exp(-h*4.0));
+${baseboard?'occlusion*=1.0-0.14*exp(-max(h-0.07,0.0)*12.5);':''}
 outgoingLight=outgoingLight*occlusion+diffuseColor.rgb*houseTint*indirect*0.47;
 #include <opaque_fragment>
 `);
@@ -179,7 +181,7 @@ outgoingLight=outgoingLight*occlusion+diffuseColor.rgb*houseTint*indirect*0.47;
 
 const timber = woodTexture();
 const mats = {
-  wall:material('#ffffff',{map:plaster,bumpMap:plasterRelief,bumpScale:0.0034,side:THREE.DoubleSide}), ceiling:material('#f7f3ea',{side:THREE.DoubleSide}), trim:material('#4b352c'),
+  wall:material('#ffffff',{map:plaster,bumpMap:plasterRelief,bumpScale:0.0034,side:THREE.DoubleSide}), ceiling:material('#ffffff',{map:grain([242,240,235],6),side:THREE.DoubleSide}), trim:material('#4b352c'),
   frame:material('#272526',{metalness:0.25}), wood:material('#e1c2a1',{map:timber,roughness:0.58,envMapIntensity:0.34}),
   tile:material('#ffffff',{map:grain([181,174,166],15)}), outside:material('#aeb3b1'), tatami:material('#ffffff',{map:grain([162,160,121],23,true)}),
   tatamiEdge:material('#444e3c'), exterior:material('#e2ded5'), roof:material('#434b50'),
@@ -390,7 +392,10 @@ for (let f=0;f<flights.length;f++) {
 
 // Fittings and finishes observed in the listing photos.
 box(0,0,146,191,3*rise,3*rise+0.15,mats.roof);
-const cabinetStone=material('#ffffff',{map:grain([126,124,119],28),roughness:0.64});
+const stoneRelief=grain([133,133,133],34);
+stoneRelief.colorSpace=THREE.NoColorSpace;
+const cabinetStone=material('#ffffff',{map:grain([126,124,119],26),bumpMap:stoneRelief,
+  bumpScale:0.004,roughness:0.58,envMapIntensity:0.31});
 const worktop=material('#f4f3ee',{roughness:0.40,envMapIntensity:0.4});
 const hood=material('#d4d6d4',{roughness:0.38,metalness:0.28,envMapIntensity:0.50});
 box(1,112,65,132,0.038,0.86,cabinetStone);
@@ -428,7 +433,21 @@ const bathAccent=material('#ffffff',{map:grain([104,100,96],23,true),roughness:0
 const bathAluminum=material('#c7c5bd',{metalness:0.62,roughness:0.31,envMapIntensity:0.56});
 const bathGlass=material('#f1e2bf',{roughness:0.78,transparent:true,opacity:0.86,depthWrite:false,
     emissive:'#ae925b',emissiveIntensity:0.12});
-const mirror=material('#c2cac7',{metalness:0.25,roughness:0.21,envMapIntensity:0.62});
+function planarMirror(name,x,y,z,width,height,angle=0) {
+  const compact=window.matchMedia('(max-width: 660px)').matches;
+  const mirror=new THREE.Reflector(new THREE.PlaneGeometry(width*unit,height),{
+    color:0xbdbebe,clipBias:0.002,textureWidth:compact?512:896,textureHeight:compact?384:640,multisample:0
+  });
+  mirror.name=name;
+  mirror.position.set(x*unit,y,z*unit);
+  mirror.rotation.y=angle;
+  const drawReflection=mirror.onBeforeRender;
+  mirror.onBeforeRender=(renderer,world,activeCamera)=>{
+    if (activeCamera===camera) drawReflection(renderer,world,activeCamera);
+  };
+  scene.add(mirror);
+  return mirror;
+}
 const doorWood=material('#49362a',{map:timber,roughness:0.58});
 const jamb=material('#49392d');
 
@@ -649,7 +668,8 @@ oval(13,15,0.222,0.026,0.003,0.026,metal);
 box(1.7,29.7,2.22,60.9,0.014,2.39,bathAccent);
 box(44.12,2.4,44.40,28.5,0.017,2.385,bathWhite);
 box(1.79,2.3,2.13,29.62,0.584,2.39,bathWhite);
-box(2.25,40,2.61,51,0.79,1.80,mirror);
+box(2.24,40,2.58,51,0.79,1.80,bathAluminum);
+planarMirror('浴室の鏡',2.63,1.295,45.5,10.4,0.972,Math.PI/2);
 box(2.66,41,2.86,50,1.751,1.773,metal);
 box(2.46,43,9.4,52.2,0.646,0.691,mats.frame);
 for (const y of [0.94,1.22]) box(2.5,54.5,6.4,59.2,y,y+0.033,mats.frame);
@@ -704,11 +724,16 @@ for (const [f,x,z,width] of [[0,47,3,27],[1,98,3,17]]) {
   pipe([[center,y+0.846,z+1.25],[center,y+0.972,z+1.25],[center,y+0.979,z+3.65],[center,y+0.929,z+4.55]],0.012,metal);
   if (f===0) {
     box(x+0.5,z+0.15,x+width-0.5,z+1.57,y+1.032,y+1.91,bathWhite);
-    for (let i=0;i<3;i++) {
-      const a=x+0.7+i*(width-1.4)/3;
-      box(a+0.11,z+1.585,a+(width-1.4)/3-0.13,z+1.72,y+1.106,y+1.842,mirror);
+    planarMirror('洗面台の三面鏡',center,y+1.474,z+1.75,width-1.55,0.736);
+    for (const split of [1,2]) {
+      const a=x+0.7+split*(width-1.4)/3;
+      box(a-0.13,z+1.77,a+0.13,z+1.96,y+1.106,y+1.843,bathAluminum);
     }
     box(x+0.62,z+1.65,x+width-0.62,z+2.77,y+1.846,y+1.881,ceilingLight);
+    const vanityLamp=new THREE.SpotLight('#f2f4ec',7.4,1.76,0.60,0.72,2);
+    vanityLamp.position.set(center*unit,y+1.83,(z+5)*unit);
+    vanityLamp.target.position.set(center*unit,y+0.79,(z+8)*unit);
+    scene.add(vanityLamp,vanityLamp.target);
     box(x+1.2,z+1.57,x+width-1.2,z+2.4,y+1.046,y+1.083,bathWhite);
     box(84,39,91.2,45.8,0.006,0.015,bathWhite);
     oval(87.6,42.4,0.017,0.022,0.002,0.022,metal);
@@ -766,7 +791,7 @@ function markFloor(f) {
   floor=f;
   levels.forEach((button,i)=>button.setAttribute('aria-pressed',String(i===f)));
   roomSelect.dataset.floor=String(f);
-  roomSelect.replaceChildren(...rooms[f].map(([name],i)=>new Option(name,i)));
+  roomSelect.replaceChildren(new Option('移動先を選択',''),...rooms[f].map(([name],i)=>new Option(name,i)));
   document.querySelector('#stairs').replaceChildren(...[f-1,f+1].filter(dest=>dest>=0&&dest<=2).map(dest=>{
     const button=document.createElement('button');
     button.textContent=`階段 ${dest>f?'↑':'↓'} ${dest+1}階`;
@@ -785,6 +810,31 @@ function go(f,index=0) {
   camera.rotation.set(pitch,yaw,0);
   roomSelect.value=String(index);
   locationLabel.textContent=`${f+1}階 · ${name}`;
+}
+
+function switchFloor(destination) {
+  if (destination===floor) return;
+  if (Math.abs(camera.position.y-eye-floor*rise)<0.09 &&
+      walkable(floor,camera.position.x/unit,camera.position.z/unit)) {
+    floorViews.set(floor,{position:camera.position.clone(),yaw,pitch,
+      selection:roomSelect.value,label:locationLabel.textContent});
+  }
+  const saved=floorViews.get(destination);
+  const valid=saved&&walkable(destination,saved.position.x/unit,saved.position.z/unit);
+  if (!valid) {
+    go(destination,destination===0?rooms[0].length-1:0);
+    return;
+  }
+  route=[];
+  autoStair=null;
+  doorArrival=null;
+  markFloor(destination);
+  camera.position.copy(saved.position);
+  yaw=saved.yaw;
+  pitch=saved.pitch;
+  camera.rotation.set(pitch,yaw,0);
+  roomSelect.value=saved.selection;
+  locationLabel.textContent=saved.label;
 }
 
 function blocked(f,x,z) {
@@ -1164,8 +1214,9 @@ function installControls() {
       }
     });
   }
-  levels.forEach((button,i)=>button.addEventListener('click',()=>{go(i); button.blur();}));
+  levels.forEach((button,i)=>button.addEventListener('click',()=>{switchFloor(i); button.blur();}));
   roomSelect.addEventListener('change',()=>{
+    if (roomSelect.value==='') return;
     const index=Number(roomSelect.value);
     const [name,x,z]=rooms[floor][index];
     if (name==='トイレ'||name==='浴室') {
@@ -1227,6 +1278,12 @@ function start() {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.65));
   renderer.outputColorSpace=THREE.SRGBColorSpace;
   scene.environment=daylightReflections();
+  if (!renderer.extensions.has('EXT_color_buffer_float') &&
+      !renderer.extensions.has('EXT_color_buffer_half_float')) {
+    for (const object of scene.children) if (object.isReflector) {
+      object.getRenderTarget().texture.type=THREE.UnsignedByteType;
+    }
+  }
   renderer.toneMapping=THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure=1.10;
   renderer.shadowMap.enabled=true;
