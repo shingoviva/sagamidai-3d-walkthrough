@@ -230,7 +230,8 @@ function glazing(f,dir,fixed,a,b,sill,head,kind) {
   const base = f*rise;
   const pane = wallSpan(dir,fixed,a,b,base+sill,base+head,mats[kind === 'clear' ? 'pane' : kind],0.28);
   if (pane) pane.castShadow = false;
-  const mat = kind === 'shoji' ? mats.trim : mats.frame;
+  const bathWindow=f===0&&dir==='h'&&fixed===0&&a===5;
+  const mat = kind === 'shoji' ? mats.trim : bathWindow ? mats.white : mats.frame;
   wallSpan(dir,fixed,a-0.22,b+0.22,base+sill-0.018,base+sill+0.048,mat,4.1);
   wallSpan(dir,fixed,a-0.22,b+0.22,base+head-0.05,base+head+0.018,mat,4.1);
   const balconyBank=f===2&&dir==='h'&&fixed===191;
@@ -311,27 +312,80 @@ for (let f=0;f<3;f++) {
 }
 
 const flights = [[135,85],[135,77]];
+const stairTrim=material('#533a2b',{map:timber,roughness:0.55});
+const stairRiser=material('#d0b498',{map:timber,roughness:0.59});
+
+function stairBeam(x,a,b,width,depth,mat) {
+  const start=new THREE.Vector3(x*unit,a[0],a[1]*unit);
+  const end=new THREE.Vector3(x*unit,b[0],b[1]*unit);
+  const direction=end.clone().sub(start);
+  const beam=new THREE.Mesh(new THREE.BoxGeometry(width,depth,direction.length()),mat);
+  beam.position.copy(start).lerp(end,0.5);
+  beam.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1),direction.normalize());
+  beam.castShadow=true;
+  beam.receiveShadow=true;
+  scene.add(beam);
+}
+
+function stairSide(x1,x2,points,mat) {
+  const shape=new THREE.Shape();
+  points.forEach(([z,y],i)=>i?shape.lineTo(z*unit,y):shape.moveTo(z*unit,y));
+  shape.closePath();
+  const geo=new THREE.ExtrudeGeometry(shape,{depth:(x2-x1)*unit,bevelEnabled:false});
+  // Shape x is the staircase run; extrusion depth is the width across the stair.
+  geo.rotateY(-Math.PI/2);
+  const mesh=new THREE.Mesh(geo,mat);
+  mesh.position.x=x2*unit;
+  mesh.castShadow=true;
+  mesh.receiveShadow=true;
+  scene.add(mesh);
+}
+
 for (let f=0;f<flights.length;f++) {
   const [start,end] = flights[f];
-  const steps = 13;
+  const base=f*rise;
+  const steps=13;
+  const stepZ=(start-end)/steps;
+  const stepY=rise/steps;
+  const stepSurface=z=>base+(start-z)/(start-end)*rise;
+
   for (let i=0;i<steps;i++) {
-    const lower = f*rise + i*rise/steps;
-    const far = start + (end-start)*(i+1)/steps;
-    const near = start + (end-start)*i/steps;
-    const tread=box(122,far+0.035,145,near-0.035,lower-0.05,lower+rise/steps,mats.wood);
+    const near=start-stepZ*i;
+    const far=near-stepZ;
+    const top=base+(i+1)*stepY;
+    const tread=box(122,far+0.02,145,near+0.17,top-0.036,top,mats.wood);
     tread.userData.flight=f;
-    tread.receiveShadow=false;
     stairTargets.push(tread);
-    const nosing=box(122.15,near-0.61,144.85,near+0.16,lower+rise/steps-0.024,lower+rise/steps+0.004,mats.trim);
-    nosing.receiveShadow=false;
-    nosing.userData.flight=f;
-    stairTargets.push(nosing);
+    const riser=box(122.04,near-0.53,144.96,near-0.16,top-stepY-0.015,top-0.038,stairRiser);
+    riser.userData.flight=f;
+    stairTargets.push(riser);
   }
-  const rail = box(121.5,end,122.7,start,f*rise+0.91,f*rise+0.96,mats.trim);
-  rail.rotation.x = Math.atan2(rise,(start-end)*unit);
-  rail.scale.z = Math.hypot(rise,(start-end)*unit)/((start-end)*unit);
-  rail.position.y += rise/2;
-  rail.receiveShadow=false;
+  const low=[base+0.95,start-3];
+  const high=[stepSurface(end+8)+0.87,end+8];
+  if (f===0) {
+    // Visible white triangular cheek and enclosed sloped underside.
+    stairSide(120.25,122,[[86,base],[135,base],[86,base+2.62]],mats.wall);
+    stairSide(122,145.4,[[start-1,base+0.023],[end,base+2.62],
+                         [end,base+2.44],[start-1,base]],mats.ceiling);
+    stairBeam(121.1,[base+0.15,start-0.6],[base+2.61,end+1],0.088,0.076,stairTrim);
+    stairBeam(121.05,low,high,0.074,0.064,stairTrim);
+    for (let z=start-4;z>=end+10;z-=4.1) {
+      const postTop=THREE.MathUtils.lerp(low[0],high[0],(low[1]-z)/(low[1]-high[1]));
+      box(120.55,z-0.37,121.55,z+0.37,stepSurface(z)+0.034,postTop,stairTrim);
+    }
+    // This wall follows the cheek below the walking surface; the stairs stay navigable.
+    wallHit(f,'v',121,86,133);
+  } else {
+    stairSide(122,145.4,[[start-1,base+0.025],[end,base+2.61],
+                         [end,base+2.44],[start-1,base]],mats.ceiling);
+  }
+  const wallRailLow=[base+0.92,start-3];
+  stairBeam(143.3,wallRailLow,high,0.055,0.055,stairTrim);
+  for (const z of [start-7,(start+end)/2,end+11]) {
+    const bracketY=THREE.MathUtils.lerp(wallRailLow[0],high[0],(wallRailLow[1]-z)/(wallRailLow[1]-high[1]));
+    box(143.06,z-0.38,145,z+0.38,bracketY-0.047,bracketY-0.022,mats.frame);
+    box(144.45,z-0.59,144.95,z+0.59,bracketY-0.073,bracketY+0.018,mats.frame);
+  }
 }
 
 // Fittings and finishes observed in the listing photos.
@@ -370,8 +424,11 @@ const walnut=material('#5a3b2c',{map:timber,roughness:0.63});
 const closetBack=material('#ece7dd');
 const porcelain=material('#faf8f2',{roughness:0.24,envMapIntensity:0.42});
 const metal=material('#c9ccca',{metalness:0.68,roughness:0.29,envMapIntensity:0.58});
-const bathAccent=material('#ffffff',{map:grain([91,88,85],30,true),roughness:0.42});
-const mirror=material('#b6c0ba',{metalness:0.28,roughness:0.19});
+const bathAccent=material('#ffffff',{map:grain([104,100,96],23,true),roughness:0.43});
+const bathAluminum=material('#c7c5bd',{metalness:0.62,roughness:0.31,envMapIntensity:0.56});
+const bathGlass=material('#f1e2bf',{roughness:0.78,transparent:true,opacity:0.86,depthWrite:false,
+    emissive:'#ae925b',emissiveIntensity:0.12});
+const mirror=material('#c2cac7',{metalness:0.25,roughness:0.21,envMapIntensity:0.62});
 const doorWood=material('#49362a',{map:timber,roughness:0.58});
 const jamb=material('#49392d');
 
@@ -391,10 +448,11 @@ function doorway(f, dir, fixed, start, end, options) {
   const {type='hinge', pivot='start', side=1, finish='wood', frame=true,
     defaultOpen=true, passage=true, enter=null, label} = options;
   const level=f*rise;
+  const frameMat=finish==='bath'?bathAluminum:jamb;
   if (frame) {
     wallSpan(dir,fixed,start,end,level+2.035,level+ceiling,mats.wall,3.08);
-    wallSpan(dir,fixed,start,end,level+2.01,level+2.052,jamb,3.85);
-    for (const pos of [start,end-0.85]) wallSpan(dir,fixed,pos,pos+0.85,level+0.01,level+2.01,jamb,3.81);
+    wallSpan(dir,fixed,start,end,level+2.01,level+2.052,frameMat,3.85);
+    for (const pos of [start,end-0.85]) wallSpan(dir,fixed,pos,pos+0.85,level+0.01,level+2.01,frameMat,3.81);
   }
 
   const isHorizontal=dir==='h';
@@ -423,7 +481,13 @@ function doorway(f, dir, fixed, start, end, options) {
     mesh.userData.door=door;
     parent.add(mesh);
   }
-  if (finish==='entrance') {
+  function bathPanel(parent) {
+    part(0.02,width-0.02,0.035,1.994,bathGlass,0.32,parent);
+    for (const edge of [0,width-0.47]) part(edge,edge+0.47,0.025,2.005,bathAluminum,0.82,parent);
+    for (const h of [0.025,1.955]) part(0.47,width-0.47,h,h+0.05,bathAluminum,0.82,parent);
+  }
+  if (finish==='bath') bathPanel(leaf);
+  else if (finish==='entrance') {
     const inset=width*0.25;
     const jambWidth=width>14?4.1:4.5;
     part(0,inset,0.022,1.995,mats.frame);
@@ -446,7 +510,8 @@ function doorway(f, dir, fixed, start, end, options) {
   if (type==='fold') {
     const panel=new THREE.Group();
     panel.position.x=width*unit;
-    part(0.15,width-0.16,0.026,1.995,finish==='white'?porcelain:doorWood,0.8,panel);
+    if (finish==='bath') bathPanel(panel);
+    else part(0.15,width-0.16,0.026,1.995,finish==='white'?porcelain:doorWood,0.8,panel);
     leaf.add(panel);
     door.panel=panel;
   }
@@ -468,7 +533,7 @@ for (const x of [9,41.15]) wallSpan('h',255,x,x+0.85,0.01,2.01,jamb,3.81);
 doorway(0,'h',255,9,20,{side:1,finish:'entrance',frame:false,defaultOpen:false,label:'玄関の子扉'});
 doorway(0,'h',255,20,42,{pivot:'end',side:1,finish:'entrance',frame:false,defaultOpen:false,enter:[30,240],label:'玄関の扉'});
 doorway(0,'v',47,191,214,{side:1,finish:'glass',label:'LDKの扉'});
-doorway(0,'v',46,30,50,{type:'fold',side:-1,finish:'white',label:'浴室の折れ戸'});
+doorway(0,'v',46,30,50,{type:'fold',side:-1,finish:'bath',defaultOpen:false,enter:[31,47],label:'浴室の折れ戸'});
 doorway(0,'v',96,39,59,{type:'slide',side:-1,finish:'white',label:'洗面室の引き戸'});
 doorway(0,'h',39,101,116,{side:1,finish:'wood',defaultOpen:false,enter:[109,30],label:'1階トイレの扉'});
 doorway(0,'h',40,125,143,{type:'fold',side:1,finish:'wood',defaultOpen:false,passage:false,label:'1階北側収納の折れ戸'});
@@ -526,29 +591,131 @@ closet(2,'v',119,2,59,145,'wardrobe');
 closet(2,'h',88,2,48,63,'wardrobe');
 closet(2,'h',88,49,94,63,'wardrobe');
 
-// A white tub with an open bowl, charcoal shower accent wall and fittings.
-box(2,2,44,30,0.014,0.129,porcelain);
-for (const x of [2,41]) box(x,2.1,x+3,29.9,0.127,0.519,porcelain);
-for (const z of [2,27]) box(5,z,41,z+3,0.127,0.52,porcelain);
-box(9,8,38,24,0.131,0.16,porcelain);
-box(1.73,31,2.26,61,0.024,2.37,bathAccent);
-box(2.35,44,2.72,54,0.88,1.82,mirror);
-box(3,44,9,54,0.65,0.69,mats.frame);
-box(2.9,36.89,3.61,37.47,0.83,1.95,metal);
-box(3,35.25,5.6,38.3,1.94,1.992,metal);
-box(6,13,8.5,15.7,0.52,0.63,metal);
-box(14,60.05,32,60.35,0.94,0.985,metal);
+// Unit bath from the listing photos: rounded white tub under the rear window,
+// dark shower panel on the end wall, and a full-height mirror and shower rail.
+function roundedRing(x,z,u,v,radius,y) {
+  const vertices=[];
+  const corners=[[u-radius,v-radius],[x+radius,v-radius],[x+radius,z+radius],[u-radius,z+radius]];
+  for (let corner=0;corner<4;corner++) {
+    const [cx,cz]=corners[corner];
+    for (let i=0;i<9;i++) {
+      const theta=(corner+i/8)*Math.PI/2;
+      vertices.push((cx+Math.cos(theta)*radius)*unit,y,(cz+Math.sin(theta)*radius)*unit);
+    }
+  }
+  return vertices;
+}
+
+function basin(rings,mat) {
+  const vertices=rings.flatMap(ring=>roundedRing(...ring));
+  const indices=[];
+  const size=36;
+  for (let ring=0;ring<rings.length-1;ring++) {
+    for (let i=0;i<size;i++) {
+      const a=ring*size+i;
+      const b=ring*size+(i+1)%size;
+      indices.push(a,a+size,b,b,a+size,b+size);
+    }
+  }
+  const last=(rings.length-1)*size;
+  for (let i=1;i<size-1;i++) indices.push(last,last+i+1,last+i);
+  const geo=new THREE.BufferGeometry();
+  geo.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  const mesh=new THREE.Mesh(geo,mat);
+  mesh.castShadow=true; mesh.receiveShadow=true;
+  scene.add(mesh);
+}
+
+function pipe(points,radius,mat) {
+  const curve=new THREE.CatmullRomCurve3(points.map(([x,y,z])=>new THREE.Vector3(x*unit,y,z*unit)));
+  const mesh=new THREE.Mesh(new THREE.TubeGeometry(curve,24,radius,8,false),mat);
+  mesh.castShadow=true; mesh.receiveShadow=true;
+  scene.add(mesh);
+}
+
+const enamel=material('#f8f6ee',{roughness:0.25,side:THREE.DoubleSide,envMapIntensity:0.49});
+const bathWhite=material('#eeede7',{roughness:0.44,envMapIntensity:0.3});
+const warmFrost=material('#94b5d0',{roughness:0.53,transparent:true,opacity:0.36,depthWrite:false});
+basin([
+  [2.2,2.8,44,29.8,3.1,0.104], [2.2,2.8,44,29.8,3.1,0.555],
+  [3.1,3.8,43.1,28.9,3.5,0.583], [5.3,5.7,40.9,26.9,5.1,0.576],
+  [6.0,6.4,40.2,26.1,4.8,0.544], [8.3,8.2,38.2,24.0,5.5,0.241],
+  [10,9.4,36.9,22.9,5.3,0.216]
+],enamel);
+box(9.7,30,41,30.35,0.136,0.167,bathWhite);
+oval(13,15,0.222,0.026,0.003,0.026,metal);
+box(1.7,29.7,2.22,60.9,0.014,2.39,bathAccent);
+box(44.12,2.4,44.40,28.5,0.017,2.385,bathWhite);
+box(1.79,2.3,2.13,29.62,0.584,2.39,bathWhite);
+box(2.25,40,2.61,51,0.79,1.80,mirror);
+box(2.66,41,2.86,50,1.751,1.773,metal);
+box(2.46,43,9.4,52.2,0.646,0.691,mats.frame);
+for (const y of [0.94,1.22]) box(2.5,54.5,6.4,59.2,y,y+0.033,mats.frame);
+pipe([[3.3,0.95,35.5],[3.3,1.31,35.5],[3.3,1.93,35.5]],0.014,metal);
+pipe([[3.3,1.93,35.5],[4.4,1.975,35.5],[5.8,1.91,35.5]],0.019,metal);
+pipe([[5.0,0.76,36.5],[6.1,0.39,38.6],[8.2,0.43,37.7],[6.0,1.86,35.5]],0.009,metal);
+pipe([[11,0.62,5.8],[11,0.7,5.8],[13,0.7,5.8],[13.6,0.64,5.8]],0.013,metal);
+pipe([[16,0.88,3.6],[16,0.96,3.2],[27,0.96,3.2],[27,0.88,3.6]],0.014,metal);
+box(9.5,47.7,15.5,53.1,0.006,0.016,bathWhite);
+for (let x=10;x<=15;x+=0.8) box(x,48.5,x+0.28,52.3,0.017,0.019,metal,false);
+box(8,37,21,43,2.39,2.429,ceilingLight);
+box(28,42,39,51,2.40,2.431,bathWhite);
+for (let x=29;x<38;x+=1.05) box(x,43,x+0.48,50,2.395,2.403,mats.frame,false);
+for (const [x,u] of [[6.1,24.2],[26.0,44.8]]) {
+  box(x,1.55,u,1.66,1.32,1.966,warmFrost,false);
+}
+const paneWire=[];
+for (const [x,u] of [[6.1,24.2],[26,44.8]]) for (const slope of [-1,1]) {
+  for (let offset=-19;offset<24;offset+=3) {
+    const riseAt=t=>offset+slope*t;
+    const bounds=slope>0?[-offset,u-x-offset]:[offset-u+x,offset];
+    const low=Math.max(0,bounds[0]),high=Math.min(16.3,bounds[1]);
+    if (high<=low) continue;
+    paneWire.push((x+riseAt(low))*unit,1.32+low*unit,1.68*unit,
+                  (x+riseAt(high))*unit,1.32+high*unit,1.68*unit);
+  }
+}
+const wireGeo=new THREE.BufferGeometry();
+wireGeo.setAttribute('position',new THREE.Float32BufferAttribute(paneWire,3));
+scene.add(new THREE.LineSegments(wireGeo,new THREE.LineBasicMaterial({color:'#748899',transparent:true,opacity:0.31})));
 collisions[0].push([2,1,44,30]);
 
+// The first-floor vanity has a lit three-panel mirror, a white bowl and gray fronts.
 for (const [f,x,z,width] of [[0,47,3,27],[1,98,3,17]]) {
   const y=f*rise;
-  box(x,z,x+width,z+13,y+0.026,y+0.785,bathAccent);
-  box(x-0.45,z-0.3,x+width+0.45,z+14,y+0.785,y+0.84,porcelain);
-  oval(x+width/2,z+7,y+0.84,width*unit*0.27,0.013,0.13,mirror);
-  box(x+width/2-0.5,z+3,x+width/2+0.5,z+4.1,y+0.84,y+0.989,metal);
-  box(x+1,z+0.1,x+width-1,z+1.3,y+1.04,y+1.83,mirror);
+  const front=f===0?cabinetStone:doorWood;
+  const center=x+width/2;
+  box(x,z,x+width,z+13,y+0.026,y+0.774,front);
+  box(x+0.55,z+12.78,x+width-0.55,z+13.22,y+0.09,y+0.758,front);
+  for (const u of [x+width*0.33,x+width*0.66]) {
+    box(u-0.08,z+13.19,u+0.08,z+13.35,y+0.12,y+0.76,mats.frame,false);
+  }
+  for (const fraction of [0.26,0.72]) box(x+width*fraction-1.15,z+13.24,x+width*fraction+1.15,z+13.61,y+0.69,y+0.713,metal);
+  basin([
+    [x-0.48,z-0.32,x+width+0.48,z+14,0.75,y+0.779],
+    [x-0.48,z-0.32,x+width+0.48,z+14,0.75,y+0.845],
+    [x+2.2,z+2.4,x+width-2.2,z+11.5,2.5,y+0.846],
+    [x+4,z+3.4,x+width-4,z+10.7,2.5,y+0.779],
+    [x+4.5,z+3.9,x+width-4.5,z+10.4,2.5,y+0.754]
+  ],enamel);
+  oval(center,z+7.5,y+0.761,0.019,0.006,0.019,metal);
+  pipe([[center,y+0.846,z+1.25],[center,y+0.972,z+1.25],[center,y+0.979,z+3.65],[center,y+0.929,z+4.55]],0.012,metal);
+  if (f===0) {
+    box(x+0.5,z+0.15,x+width-0.5,z+1.57,y+1.032,y+1.91,bathWhite);
+    for (let i=0;i<3;i++) {
+      const a=x+0.7+i*(width-1.4)/3;
+      box(a+0.11,z+1.585,a+(width-1.4)/3-0.13,z+1.72,y+1.106,y+1.842,mirror);
+    }
+    box(x+0.62,z+1.65,x+width-0.62,z+2.77,y+1.846,y+1.881,ceilingLight);
+    box(x+1.2,z+1.57,x+width-1.2,z+2.4,y+1.046,y+1.083,bathWhite);
+    box(84,39,91.2,45.8,0.006,0.015,bathWhite);
+    oval(87.6,42.4,0.017,0.022,0.002,0.022,metal);
+  } else box(x+1.1,z+0.15,x+width-0.9,z+1.8,y+1.79,y+1.85,ceilingLight);
   collisions[f].push([x-0.45,z,x+width+0.45,z+14]);
 }
+
 for (const [f,x,z] of [[0,108,6],[1,133,7]]) {
   const y=f*rise;
   box(x-4.2,z-3,x+4.2,z+2.4,y+0.36,y+0.74,porcelain);
@@ -1001,7 +1168,7 @@ function installControls() {
   roomSelect.addEventListener('change',()=>{
     const index=Number(roomSelect.value);
     const [name,x,z]=rooms[floor][index];
-    if (name==='トイレ') {
+    if (name==='トイレ'||name==='浴室') {
       const door=doors.find(item=>item.floor===floor&&item.enter?.[0]===x&&item.enter[1]===z);
       if (door?.amount<1) {
         door.target=1;
