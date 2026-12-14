@@ -244,6 +244,28 @@ const giW=31,giD=53,giH=12,giLayer=giW*giD,giSize=giLayer*giH;
 const giBytes=new Uint8Array(giSize*3*4);
 const giTexture=new THREE.DataTexture(giBytes,giW,giD*giH*3);
 giTexture.minFilter=giTexture.magFilter=THREE.LinearFilter;
+// Cycles diffuse-only hemispheres, stored in grid order. RGB565 uses
+// sqrt encoding to keep precision in darker rooms. Both site states share
+// the same positions. No direct sun, shadow or exposure is baked here.
+function readSkyTransfer(){
+  const result=[null,null];
+  if(!house.skyTransfer)return result;
+  const bytes=atob(house.skyTransfer);
+  delete house.skyTransfer;
+  const stride=giSize*3;
+  if(bytes.length!==4*stride)return result;
+  return result.map((_,side)=>{
+    const data=new Float32Array(3*stride);
+    for(let k=0;k<stride;k++){
+      const j=2*(k+side*stride),v=bytes.charCodeAt(j)+256*bytes.charCodeAt(j+1);
+      data[3*k]=.25*((v>>11)/31)**2;
+      data[3*k+1]=.25*(((v>>5)&63)/63)**2;
+      data[3*k+2]=.25*((v&31)/31)**2;
+    }
+    return data;
+  });
+}
+const skyTransfer=readSkyTransfer();
 function buildTransport(f){
   const sx=146*unit/(giW-1),sz=255*unit/(giD-1),sy=ceiling/giH;
   const solid=new Uint8Array(giSize),depth=f===2?39:51;
@@ -349,10 +371,11 @@ function buildTransport(f){
   const hits=Uint16Array.from(links);
   return (sun,power,tint,sky)=>{
     const visibility=skylight[Number(showNeighbors)];
+    const baked=skyTransfer[Number(showNeighbors)];
     source.fill(0);sum.fill(0);
     for(const p of faces){
       const cosine=p.nx*sun.x+p.ny*sun.y+p.nz*sun.z;
-      const diffuse=visibility[p.i]*(1+p.ny*.62);
+      const diffuse=visibility[p.i]*(1+p.ny*.62)*(baked ? .12 : 1);
       const energy=cosine<=0?0:cosine*power*ray(p.x,p.y,p.z,0.115*sun.x/sx,0.115*sun.y/sy,0.115*sun.z/sz,true);
       for(let c=0;c<3;c++) source[3*p.i+c]+=p.albedo[c]*(energy*tint[c]+diffuse*sky[c]);
     }
@@ -371,6 +394,11 @@ function buildTransport(f){
         const i=p.i*3+c;
         source[i]=Math.max(source[i],scatter[i]*p.albedo[c]*0.73);
       }
+    }
+    // Replace most of the low-resolution sky transport, preserving the
+    // real-time sun solution. Apply sky color and intensity only at runtime.
+    if(baked)for(const i of air){
+      for(let c=0;c<3;c++)sum[3*i+c]+=baked[3*(f*giSize+i)+c]*sky[c]*2.12;
     }
     for(let pass=0;pass<3;pass++){
       for(let k=0;k<air.length;k++){
@@ -549,7 +577,7 @@ vec3 indirect=mix(houseTint,vec3(0.93,0.97,1.0),smoothstep(0.0,1.8,h));
 vec3 giBounce=sampleGI(vHousePosition,worldN,level);
 // Feed irradiance to the material BRDF. The sun, metal reflections and
 // clearcoat keep their own directional response, independent of ambient AO.
-irradiance*=0.53+sky*0.54;
+irradiance*=${skyTransfer[0]?"0.445":"0.53"}+sky*0.54;
 irradiance+=PI*(indirect*(0.018+daylightGain*0.39)+houseTint*0.047*exp(-h*1.25)+giBounce*0.73);
 #include <lights_fragment_end>
 reflectedLight.indirectDiffuse*=ao;
