@@ -119,12 +119,18 @@ function finish(name,options={}){
         ${clear?`
           // Unpolarized two-interface approximation. Three's specular term
           // already includes Fresnel; compensate for straight-alpha blending.
-          float front=.04258+.95742*grazing;
+          float mu=clamp(abs(dot(normal,normalize(vViewPosition))),0.,1.);
+          float eta=1.52;
+          float ct=sqrt(1.-(1.-mu*mu)/(eta*eta));
+          float rs=(mu-eta*ct)/(mu+eta*ct);
+          float rp=(eta*mu-ct)/(eta*mu+ct);
+          float front=.5*(rs*rs+rp*rp);
           float sheet=2.*front/(1.+front);
           float coverage=max(diffuseColor.a,sheet);
           vec3 reflection=reflectedLight.indirectSpecular*(2./(1.+front))
                          +reflectedLight.directSpecular;
-          outgoingLight=(reflection+.009*reflectedLight.indirectDiffuse)/coverage;
+          float correction=front/(.04258+.95742*grazing);
+          outgoingLight=(reflection*correction+.009*reflectedLight.indirectDiffuse)/coverage;
           diffuseColor.a=coverage;
         `:`diffuseColor.a=mix(diffuseColor.a,1.,grazing);`}
         #include <opaque_fragment>
@@ -425,6 +431,39 @@ function updateGI(sun,power,color,sky){
 }
 
 const lightAtlas=daylightAtlas();
+// Share the existing floor contact channel. Restore only the affected storey
+// before stamping moving leaves so shadows cannot accumulate behind a door.
+const staticContacts=lightAtlas.image.data.slice();
+let dirtyContacts=7;
+function refreshContacts(){
+  const data=lightAtlas.image.data,w=151,h=262;
+  for(let f=0;f<3;f++){
+    if(!(dirtyContacts&(1<<f)))continue;
+    const offset=4*f*w*h;
+    for(let i=offset+3;i<offset+4*w*h;i+=4)data[i]=staticContacts[i];
+    function segment(x,z,angle,len){
+      const dx=len*Math.cos(angle),dz=-len*Math.sin(angle);
+      const left=Math.max(0,Math.floor(Math.min(x,x+dx)-6)),right=Math.min(w-1,Math.ceil(Math.max(x,x+dx)+6));
+      const back=Math.max(0,Math.floor(Math.min(z,z+dz)-6)),front=Math.min(h-1,Math.ceil(Math.max(z,z+dz)+6));
+      for(let j=back;j<=front;j++)for(let i=left;i<=right;i++){
+        const t=THREE.MathUtils.clamp(((i-x)*dx+(j-z)*dz)/(len*len),0,1);
+        const d2=(i-x-t*dx)**2+(j-z-t*dz)**2;
+        const a=offset+4*(i+w*j)+3;
+        const shade=.28*Math.exp(-d2*.60)+.13*Math.exp(-d2*.11);
+        data[a]=Math.min(data[a],Math.round(staticContacts[a]*(1-shade)));
+      }
+    }
+    for(const door of doors){
+      if(door.floor!==f||door.sash)continue;
+      const x=door.leaf.position.x/unit+2,z=door.leaf.position.z/unit+2;
+      const angle=door.leaf.rotation.y,len=door.width;
+      segment(x,z,angle,len);
+      if(door.panel)segment(x+len*Math.cos(angle),z-len*Math.sin(angle),angle+door.panel.rotation.y,len);
+    }
+  }
+  dirtyContacts=0;
+  lightAtlas.needsUpdate=true;
+}
 const indirectStrength={value:1};
 const indirectTint={value:new THREE.Color('#ffe1be')};
 const boardReflection={
@@ -472,14 +511,26 @@ function floorCapture(){
 function roomShading(mat, baseboard = false) {
   mat.onBeforeCompile=shader=>{
     filterSun(shader);
+    if(mat.metalness>.5){
+      // Suppress pinpoint glints from undersampled brushed normals.
+      shader.fragmentShader=shader.fragmentShader.replace('#include <lights_physical_fragment>',`
+        vec3 dnX=dFdx(normal),dnY=dFdy(normal);
+        float variance=min(.055,.13*(dot(dnX,dnX)+dot(dnY,dnY)));
+        roughnessFactor=sqrt(roughnessFactor*roughnessFactor+variance);
+        #include <lights_physical_fragment>
+      `);
+    }
     if(mat.name==='flooring'){
       Object.assign(shader.uniforms,boardReflection);
       shader.fragmentShader='uniform sampler2D boardImage; uniform mat4 boardMatrix; uniform vec2 boardPlane;\n'+shader.fragmentShader;
       shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>',`
         #include <roughnessmap_fragment>
-        float strip=floor(vHousePosition.x/0.128);
+        float boardCoord=vHousePosition.x/.128125;
+        float strip=floor(boardCoord);
+        float footprint=max(.001,fwidth(boardCoord));
+        float seam=(1.-smoothstep(.001,.005+.5*footprint,abs(fract(boardCoord+.5)-.5)))*min(1.,.009/footprint);
         float variation=fract(sin(101.37*strip+3.7)*327.37);
-        roughnessFactor=clamp(roughnessFactor+(variation-.5)*.045,.25,.60);
+        roughnessFactor=clamp(roughnessFactor+(variation-.5)*.045+seam*.15,.25,.60);
       `).replace('#include <lights_physical_fragment>',`
         #include <lights_physical_fragment>
         #ifdef USE_CLEARCOAT
@@ -499,7 +550,7 @@ function roomShading(mat, baseboard = false) {
           vec2 warp=(normal.xy-nonPerturbedNormal.xy)*.012;
           float lod=boardPlane.y+clamp(1.05+4.*(roughnessFactor-.34)+.18*projected.w,.9,3.1);
           vec3 room=textureLod(boardImage,clamp(st+warp,.0,1.),lod).rgb;
-          float sheen=(.135+.26*pow(edgeView,3.))*clamp(1.+(.34-roughnessFactor)*1.5,.58,1.18);
+          float sheen=(.135+.26*pow(edgeView,3.))*(1.-.32*seam)*clamp(1.+(.34-roughnessFactor)*1.5,.58,1.18);
           outgoingLight=mix(outgoingLight,room,coverage*sheen);
         }
         #endif
@@ -559,6 +610,10 @@ vec3 faceAxis=abs(worldN);
 float contact=dot(sampleLight.gb,vec2(1.0)-faceAxis.xz);
 // One continuous contact falloff, without voxel occlusion a second time.
 float ao=exp(-contact*0.26);
+if(faceAxis.y>.95) {
+  vec2 closeWall=pow(sampleLight.gb,vec2(4.));
+  ao*=1.-.155*max(closeWall.x,closeWall.y);
+}
 if(h<0.01&&faceAxis.y>.95) ao*=sampleLight.a;
 float edgeY=min(h,abs(2.43-h));
 ao*=1.0-0.29*exp(-edgeY*10.0)*(1.0-faceAxis.y);
@@ -584,7 +639,7 @@ reflectedLight.indirectDiffuse*=ao;
 reflectedLight.indirectSpecular*=mix(ao,1.0,0.42);
 `);
   };
-  mat.customProgramCacheKey=()=>baseboard?'house-plaster':mat.name==='flooring'?'house-floor':'house-bounce';
+  mat.customProgramCacheKey=()=>baseboard?'house-plaster':mat.name==='flooring'?'house-floor':mat.metalness>.5?'house-metal':'house-bounce';
 }
 
 const weave=grain([128,128,128],32,true);
@@ -1232,7 +1287,7 @@ function doorway(f, dir, fixed, start, end, options) {
     closed.z+=(isHorizontal?trackOffset:0)*unit;
   }
   const delta=type==='slide'?0:Math.atan2(Math.sin(openAngle-closedAngle),Math.cos(openAngle-closedAngle));
-  const door={floor:f,dir,fixed,start,end,label,leaf,closed,open,closedAngle,delta,
+  const door={floor:f,sash:finish==='sash',dir,fixed,start,end,label,leaf,closed,open,closedAngle,delta,
     span,width,type,passage,enter,amount:Number(defaultOpen),target:Number(defaultOpen)};
   function part(a,b,y1,y2,mat,thickness=1.05,parent=leaf) {
     const mesh=box(a,-thickness/2,b,thickness/2,level+y1,level+y2,mat);
@@ -1296,6 +1351,7 @@ function doorway(f, dir, fixed, start, end, options) {
 }
 
 function positionDoor(door) {
+  dirtyContacts|=1<<door.floor;
   if(door.affectedLights)for(const lamp of door.affectedLights)lamp.shadow.needsUpdate=true;
   door.leaf.position.copy(door.closed).lerp(door.open,door.amount);
   door.leaf.rotation.y=door.closedAngle+door.delta*door.amount;
@@ -1706,7 +1762,7 @@ function installSunControls(){
     showNeighbors=neighborhood.visible=event.target.checked;
     for(const lamp of indoorLights)lamp.shadow.needsUpdate=true;
     const replacement=daylightAtlas();
-    lightAtlas.image.data.set(replacement.image.data);lightAtlas.needsUpdate=true;replacement.dispose();
+    staticContacts.set(replacement.image.data);dirtyContacts=7;lightAtlas.image.data.set(replacement.image.data);lightAtlas.needsUpdate=true;replacement.dispose();
     schedule();
   };
 }
@@ -1844,6 +1900,7 @@ function markFloor(f) {
 }
 
 function go(f,index=0) {
+  resetMotion();
   route=[]; autoStair=null; doorArrival=null;
   markFloor(f);
   const [name,x,z,angle]=rooms[f][index];
@@ -1870,6 +1927,7 @@ function switchFloor(destination) {
   route=[];
   autoStair=null;
   doorArrival=null;
+  resetMotion();
   markFloor(destination);
   camera.position.copy(saved.position);
   yaw=saved.yaw;
@@ -1922,15 +1980,34 @@ function elevation(x,z) {
   return Math.round(previous/rise)*rise;
 }
 
+const stride=new THREE.Vector2();
+let travelSpeed=0,turnRate=0;
+const pendingLook=new THREE.Vector2();
+function resetMotion(){
+  stride.set(0,0);pendingLook.set(0,0);travelSpeed=turnRate=0;
+}
+function lookStep(dt){
+  if(!pendingLook.lengthSq())return;
+  const weight=pendingLook.lengthSq()<1e-8?1:-Math.expm1(-dt/.036);
+  yaw+=pendingLook.x*weight;
+  pitch=THREE.MathUtils.clamp(pitch+pendingLook.y*weight,-1.43,1.43);
+  pendingLook.multiplyScalar(1-weight);
+  camera.rotation.set(pitch,yaw,0);
+}
 function move(dt) {
   const forward=Number(keys.has('KeyW')||keys.has('ArrowUp'))-Number(keys.has('KeyS')||keys.has('ArrowDown'));
   const side=Number(keys.has('KeyD')||keys.has('ArrowRight'))-Number(keys.has('KeyA')||keys.has('ArrowLeft'));
-  if (!forward&&!side) return;
+  const walking=forward||side;
+  if(!walking&&stride.lengthSq()<.0001){stride.set(0,0);return;}
   const x=camera.position.x/unit, z=camera.position.z/unit;
   const nearWall=blocked(floor,x,z,5.9);
-  const factor=dt*(nearWall?1.18:1.72)/Math.hypot(forward,side);
-  let nx=x+(side*Math.cos(yaw)-forward*Math.sin(yaw))*factor/unit;
-  let nz=z+(-side*Math.sin(yaw)-forward*Math.cos(yaw))*factor/unit;
+  const speed=(nearWall?1.18:1.72)/Math.max(1,Math.hypot(forward,side));
+  const weight=-Math.expm1(-dt/(walking ? .086 : .045));
+  stride.x+=(side*speed-stride.x)*weight;
+  stride.y+=(forward*speed-stride.y)*weight;
+  const factor=dt;
+  let nx=x+(stride.x*Math.cos(yaw)-stride.y*Math.sin(yaw))*factor/unit;
+  let nz=z+(-stride.x*Math.sin(yaw)-stride.y*Math.cos(yaw))*factor/unit;
   if (Math.abs(camera.position.y-eye-floor*rise)>0.1 && x>=122) {
     nx=THREE.MathUtils.clamp(nx,124.7,142.3);
   }
@@ -2046,6 +2123,7 @@ function walkTo(x,z,faceTravel=false) {
     locationLabel.textContent=`${floor+1}階 · 通れる床をタップ`;
     return false;
   }
+  resetMotion();
   route=path;
   routeFacing=faceTravel;
   autoStair=null;
@@ -2067,8 +2145,9 @@ function takeStairs(destination) {
 
 function turnTowards(target,dt) {
   const angle=Math.atan2(Math.sin(target-yaw),Math.cos(target-yaw));
-  const eased=angle*(-Math.expm1(-dt*4.2));
-  yaw+=THREE.MathUtils.clamp(eased,-dt*1.38,dt*1.38);
+  const desired=THREE.MathUtils.clamp(angle*4.2,-1.38,1.38);
+  turnRate+=(desired-turnRate)*(-Math.expm1(-dt/.075));
+  yaw+=THREE.MathUtils.clamp(turnRate*dt,-Math.abs(angle),Math.abs(angle));
   pitch+=(-0.14-pitch)*(-Math.expm1(-dt*2.2));
   camera.rotation.set(pitch,yaw,0);
   return Math.abs(angle);
@@ -2127,9 +2206,11 @@ function followRoute(dt) {
     const dx=next.x*unit-camera.position.x, dz=next.y*unit-camera.position.z;
     const d=Math.hypot(dx,dz);
     const turn=routeFacing&&d>0.015?turnTowards(routeHeading(),dt):0;
-    if (waitForRouteDoor(next)) return;
+    if (waitForRouteDoor(next)){travelSpeed=0;return;}
     const speed=1.85*(1-0.78*THREE.MathUtils.smoothstep(turn,0.45,1.9));
-    const step=speed*dt;
+    const limit=route.length===1?Math.min(speed,Math.sqrt(7*d)):speed;
+    travelSpeed+=(limit-travelSpeed)*(-Math.expm1(-dt/.105));
+    const step=Math.min(travelSpeed,limit)*dt;
     if (d<=step) {
       camera.position.x=next.x*unit;
       camera.position.z=next.y*unit;
@@ -2143,7 +2224,7 @@ function followRoute(dt) {
     const stair=autoStair;
     const [low,high]=flights[stair.flight];
     stair.progress=Math.min(1,stair.progress+dt/2.22);
-    const z=THREE.MathUtils.lerp(stair.start,stair.finish,stair.progress);
+    const z=THREE.MathUtils.lerp(stair.start,stair.finish,THREE.MathUtils.smoothstep(stair.progress,0,1));
     const y=(stair.flight+THREE.MathUtils.clamp((low-z)/(low-high),0,1))*rise;
     camera.position.set(133*unit,eye+y,z*unit);
     const direction=stair.destination===stair.flight+1?0:Math.PI;
@@ -2337,8 +2418,12 @@ function installControls() {
     } else if (!pinching) {
       if (Math.hypot(event.clientX-finger.startX,event.clientY-finger.startY)>6) finger.moved=true;
       if (finger.moved) {
-        yaw+=(event.clientX-finger.x)*0.0042;
-        pitch=THREE.MathUtils.clamp(pitch+(event.clientY-finger.y)*0.0042,-1.43,1.43);
+        const dx=(event.clientX-finger.x)*.0042,dy=(event.clientY-finger.y)*.0042;
+        // Apply most of the drag immediately and ease only the last fraction.
+        yaw+=dx*.72;
+        pitch=THREE.MathUtils.clamp(pitch+dy*.72,-1.43,1.43);
+        pendingLook.x+=dx*.28;pendingLook.y+=dy*.28;
+        routeFacing=false;
         camera.rotation.set(pitch,yaw,0);
       }
     }
@@ -2362,7 +2447,7 @@ function installControls() {
     keys.add(event.code);
   });
   window.addEventListener('keyup',event=>keys.delete(event.code));
-  window.addEventListener('blur',()=>keys.clear());
+  window.addEventListener('blur',()=>{keys.clear();resetMotion();});
   for (const button of document.querySelectorAll('[data-key]')) {
     button.addEventListener('pointerdown',event=>{
       event.preventDefault();
@@ -2581,11 +2666,13 @@ function start() {
   let previousFrame="",probeAfter=0,lastProbe=-Infinity;
   renderer.setAnimationLoop(now=>{
     const dt=Math.min((now-last)/1000,0.04);
+    lookStep(dt);
     if (route.length||autoStair) followRoute(dt); else move(dt);
     if (!mapPanel.hidden) drawMap();
     last=now;
     const frame=[camera.position.x,camera.position.y,camera.position.z,yaw,pitch,camera.fov,camera.aspect].join(',');
     const animated=advanceDoors(dt);
+    if(dirtyContacts)refreshContacts();
     if (animated) {
       reflectionRevision++;
       renderer.shadowMap.needsUpdate=true;
