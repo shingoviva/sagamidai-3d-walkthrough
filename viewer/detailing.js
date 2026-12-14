@@ -193,3 +193,91 @@ function makeScreen(){
   tex.colorSpace=THREE.SRGBColorSpace;tex.wrapS=tex.wrapT=THREE.RepeatWrapping;
   return new THREE.MeshBasicMaterial({map:tex,transparent:true,opacity:.13,depthWrite:false,side:THREE.DoubleSide});
 }
+
+// Recessed shutter guides, head boxes and drainage on the street elevation.
+// All dimensions here are plan coordinates except the vertical measurements.
+function detailFacade(){
+  const trim=mats.frame, seal=mats.roof, stone=mats.exterior;
+  for(const [f,z] of [[0,255],[1,255],[2,191]]){
+    const y=f*rise;
+    for(const [dir,line,a,b,sill,head,kind] of house.windows[f]){
+      if(dir!=='h'||line!==z||kind!=='clear'||sill>.12)continue;
+      const top=y+head;
+      box(a-1.9,z+1.78,b+1.9,z+5.64,top+.008,top+.163,trim);
+      box(a-2,z+1.64,b+2,z+5.86,top+.163,top+.179,seal);
+      box(a-.6,z+2.17,b+.6,z+2.84,top-.019,top+.009,seal);
+      for(const edge of [a-1.25,b+.15]){
+        box(edge,z+1.7,edge+1.1,z+2.64,y+.034,top+.009,trim);
+        box(edge+.23,z+2.64,edge+.87,z+2.77,y+.042,top,seal,false);
+      }
+    }
+  }
+  // The near edge of each terrace has a continuous fascia and drip edge.
+  for(const [f,end] of [[1,278],[2,255]]){
+    const y=f*rise;
+    box(-1.42,end,147.42,end+1.43,y-.189,y+.034,stone);
+    box(-1.49,end-.12,147.49,end+1.56,y-.203,y-.185,trim);
+    for(const x of [-1.42,146]){
+      box(x,f===1?255:191,x+1.42,end,y-.189,y+.035,stone);
+      box(x,f===1?255:191,x+1.42,end,y-.203,y-.187,trim);
+    }
+    for(const x of [3,143]){
+      const z=end-3.5;
+      box(x-1.18,z-1.18,x+1.18,z+1.18,y+.0003,y+.003,trim,false);
+      for(let k=-3;k<=3;k++)box(x-1.09,z+k*.3-.064,x+1.09,z+k*.3+.064,y+.003,y+.005,pantryEdge,false);
+    }
+    // Cover strips at the post bases and the edge channel of the infill.
+    for(let i=0;i<=5;i++){
+      const x=146*i/5;
+      box(x-.84,end-1.07,x+.84,end+1.07,y+.103,y+.18,trim);
+      box(x-.68,end-.41,x+.68,end+.41,y+.182,y+.89,trim);
+      box(x-.84,end-1.16,x+.84,end+1.16,y+1.026,y+1.052,trim);
+    }
+  }
+  // Rainwater leaders run outside the footprint, clear of passageways.
+  for(const [x,z,h] of [[-3,250,5.38],[149,250,5.38],[149,187,8.08],[-3,4,8.08]]){
+    spindle(scene,seal,x*unit,h*.5-.085,z*unit,.034,h+.17);
+    for(let y=.24;y<h-.12;y+=1.31){
+      spindle(scene,trim,x*unit,y,z*unit,.039,.021);
+      box(x<0?x:147.5,z-.32,x<0?-1.5:x,z+.32,y-.009,y+.009,trim);
+    }
+  }
+  box(-2.65,-2.65,148.65,193.65,3*rise+.125,3*rise+.185,trim);
+}
+
+// UVs span one complete panel. The built-in recess attenuates the ambient
+// component, leaving direct sunlight and reflections intact.
+function shadeJoinery(mat,paper){
+  mat.customProgramCacheKey=()=>paper?'backlit-washi':'wardrobe-lining';
+  mat.onBeforeCompile=shader=>{
+    if(paper)shader.uniforms.day=indirectStrength;
+    shader.vertexShader='varying vec2 leafUV;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
+      #include <begin_vertex>
+      leafUV=uv;
+    `);
+    shader.fragmentShader=(paper?'uniform float day;\n':'')+'varying vec2 leafUV;\n'+shader.fragmentShader;
+    shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
+      vec2 ends=min(leafUV,1.-leafUV);
+      float rim=exp(-min(ends.x,ends.y)*23.);
+      ${paper?`
+        float through=(.4+.60*smoothstep(0.,.84,leafUV.y))*(1.-.28*rim);
+        outgoingLight-=totalEmissiveRadiance;
+        outgoingLight+=totalEmissiveRadiance*through*(.14+1.56*day);
+      `:`
+        float shelf=max(0.,.846-leafUV.y);
+        float under=exp(-shelf*10.)*step(leafUV.y,.846);
+        float shade=(1.-.33*rim)*(1.-.48*under)*(1.-.22*exp(-ends.x*7.));
+        outgoingLight-=(reflectedLight.indirectDiffuse+totalEmissiveRadiance)*(1.-shade);
+      `}
+      #include <opaque_fragment>
+    `);
+  };
+}
+
+function fusumaPull(parent,door,x,y,z){
+  const g=new THREE.Group();
+  spindle(g,mats.trim,x,y,z,.029,.004,'z');
+  spindle(g,mats.frame,x,y,z-.002,.024,.002,'z');
+  fitting(g,new THREE.TorusGeometry(.025,.0018,6,28),pantryEdge,x,y,z-.003);
+  combineFittings(g,door);parent.add(g);
+}

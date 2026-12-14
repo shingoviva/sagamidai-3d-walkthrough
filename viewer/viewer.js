@@ -320,7 +320,7 @@ function buildTransport(f){
         solid.fill(kind,index(lo,j,k),index(hi,j,k)+1);
   }
   for(const [x,y,z,u,v,w] of giVolumes[f]) block(x,y-f*rise,z,u,v-f*rise,w,1);
-  for(const d of doors) if(d.floor===f&&!d.passage){
+  for(const d of doors) if(d.floor===f&&!d.passage&&!d.basket){
     const horizontal=d.dir==='h';
     const [x,z,u,w]=horizontal?[d.start,d.fixed,d.end,d.fixed]:[d.fixed,d.start,d.fixed,d.end];
     block(x*unit,0,z*unit,u*unit,2.03,w*unit,2);
@@ -411,6 +411,31 @@ function buildTransport(f){
     neighbors[k*6+n]=solid[j]===0?j:i;
   }
   const source=new Float32Array(giSize*3),scatter=new Float32Array(source.length),sum=new Float32Array(source.length);
+  // Diffuse response of the ceiling bulbs. Solve visibility once in the
+  // existing room grid, keeping the wall side and the illuminated side apart.
+  const lamps=lampPoints.filter(p=>p[0]===f).map(([,x,z])=>[x*unit/sx,(ceiling-.094)/sy-.5,z*unit/sz]);
+  const localLight=new Float32Array(giSize);
+  for(const p of faces){
+    p.lamp=0;
+    for(const [x,y,z] of lamps){
+      const a=x-p.x,b=y-p.y,c=z-p.z;
+      const dx=a*sx+p.nx*sx*.5,dy=b*sy+p.ny*sy*.5,dz=c*sz+p.nz*sz*.5;
+      const dot=dx*p.nx+dy*p.ny+dz*p.nz;
+      const r2=dx*dx+dy*dy+dz*dz;
+      if(dot<=0||r2>=14)continue;
+      const steps=Math.ceil(Math.max(Math.abs(a),Math.abs(b),Math.abs(c))*1.5);
+      let clear=true;
+      for(let n=1;n<=steps;n++){
+        const t=n/steps;
+        if(solid[index(Math.round(p.x+t*a),Math.round(p.y+t*b),Math.round(p.z+t*c))]){clear=false;break;}
+      }
+      if(!clear)continue;
+      const flux=.32*dot/Math.sqrt(r2+.001)*(1-r2/14)**2/(r2+.16);
+      p.lamp+=flux;
+      localLight[p.i]=Math.max(localLight[p.i],flux);
+    }
+  }
+  const bulb=[1,.88,.73];
   const hits=Uint16Array.from(links);
   return (sun,power,tint,sky)=>{
     const visibility=skylight[Number(showNeighbors)];
@@ -420,7 +445,7 @@ function buildTransport(f){
       const cosine=p.nx*sun.x+p.ny*sun.y+p.nz*sun.z;
       const diffuse=visibility[p.i]*(1+p.ny*.62)*(baked ? .12 : 1);
       const energy=cosine<=0?0:cosine*power*ray(p.x,p.y,p.z,0.115*sun.x/sx,0.115*sun.y/sy,0.115*sun.z/sz,true);
-      for(let c=0;c<3;c++) source[3*p.i+c]+=p.albedo[c]*(energy*tint[c]+diffuse*sky[c]);
+      for(let c=0;c<3;c++) source[3*p.i+c]+=p.albedo[c]*(energy*tint[c]+diffuse*sky[c]+p.lamp*bulb[c]);
     }
     for(let bounce=0;bounce<(quality==='light'?2:3);bounce++){
       scatter.fill(0);
@@ -443,6 +468,7 @@ function buildTransport(f){
     if(baked)for(const i of air){
       for(let c=0;c<3;c++)sum[3*i+c]+=baked[3*(f*giSize+i)+c]*sky[c]*2.12;
     }
+    for(const i of air)for(let c=0;c<3;c++)sum[3*i+c]+=localLight[i]*bulb[c]*1.52;
     for(let pass=0;pass<3;pass++){
       for(let k=0;k<air.length;k++){
         const idx=air[k]*3;
@@ -478,6 +504,16 @@ function refreshContacts(){
     if(!(dirtyContacts&(1<<f)))continue;
     const offset=4*f*w*h;
     for(let i=offset+3;i<offset+4*w*h;i+=4)data[i]=staticContacts[i];
+    // Soft occlusion below the suspended drawer, integrated into the same
+    // floor atlas as the toe kicks, with no extra transparent floor polygon.
+    if(f===0&&dishDrawer.amount>0){
+      const z=dishDrawer.leaf.position.z/unit,weight=.61*(112-z)/12.8;
+      for(let j=86;j<=112;j++)for(let i=14;i<=48;i++){
+        const dx=Math.max(0,Math.abs(i-31.05)-3.65),dz=Math.max(0,z+1.25-j);
+        const k=4*((j+2)*w+i+2)+3;
+        data[k]=Math.round(data[k]*(1-weight*Math.exp(-.047*(dx*dx+dz*dz))));
+      }
+    }
     function segment(x,z,angle,len){
       const dx=len*Math.cos(angle),dz=-len*Math.sin(angle);
       const left=Math.max(0,Math.floor(Math.min(x,x+dx)-6)),right=Math.min(w-1,Math.ceil(Math.max(x,x+dx)+6));
@@ -491,7 +527,7 @@ function refreshContacts(){
       }
     }
     for(const door of doors){
-      if(door.floor!==f||door.sash||door.shoe)continue;
+      if(door.floor!==f||door.sash||door.shoe||door.basket)continue;
       const x=door.leaf.position.x/unit+2,z=door.leaf.position.z/unit+2;
       const angle=door.leaf.rotation.y,len=door.width;
       segment(x,z,angle,len);
@@ -691,6 +727,7 @@ const mats = {
   pane:finish('glazing'),frost:finish('obscure'),
   shoji:finish('screen',{opacity:.985,emissive:'#c7b99f',emissiveIntensity:.57,bumpMap:weave,bumpScale:.0006})
 };
+shadeJoinery(mats.shoji,true);
 mats.frost.userData.wired=true;
 mats.frost.opacity=.985;
 const satinGlass=finish('obscure',{opacity:.83,roughness:.48});
@@ -941,7 +978,25 @@ function addWall(f,[x1,z1,x2,z2]) {
   wallHit(f,dir,fixed,solidStart,end);
 }
 
-const balconyGlass=finish('obscure',{opacity:.87});
+// Fine exterior render and shallow siding joints, locked to world space
+// across the strips above and below each window.
+mats.exterior.normalMap=surfaces.wall.normal;
+mats.exterior.normalScale.setScalar(.22);
+mats.exterior.customProgramCacheKey=()=>'street-cladding';
+mats.exterior.onBeforeCompile=shader=>{
+  shader.vertexShader='varying vec3 facadePos;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
+    #include <begin_vertex>
+    facadePos=(modelMatrix*vec4(transformed,1.)).xyz;
+  `);
+  shader.fragmentShader='varying vec3 facadePos;\n'+shader.fragmentShader.replace('#include <color_fragment>',`
+    #include <color_fragment>
+    float course=facadePos.y/.15;
+    float pixel=max(fwidth(course),.001);
+    float seam=(1.-smoothstep(.003,.013+pixel*.5,abs(fract(course+.5)-.5)))*min(1.,.025/pixel);
+    diffuseColor.rgb*=1.-.30*seam;
+  `);
+};
+const balconyGlass=finish('obscure',{opacity:.97,roughness:.66,color:'#e5e6e2'});
 balconyGlass.userData.diffuser=true;
 for (let f=0;f<3;f++) {
   const base = f*rise;
@@ -1111,7 +1166,8 @@ worktop.userData.bevel=0.0015;
 hood.userData.bevel=0.002;
 box(1.2,113,64.5,131,0,0.038,mats.trim);
 box(3.4,64,68.6,77,0,0.038,mats.trim);
-box(1,112,65,132,0.038,0.66,cabinetStone);
+box(1,112,25.15,132,.038,.66,cabinetStone);
+box(36.95,112,65,132,.038,.66,cabinetStone);
 for(const [a,b,c,d] of [[1,112,34,132],[58,112,65,132],[34,112,58,114],[34,129,58,132]])
   box(a,b,c,d,0.66,0.86,cabinetStone);
 box(25,130.8,68,133.2,0.012,1.095,mats.wall);
@@ -1153,21 +1209,24 @@ box(3.2,110.94,29.8,111,1.613,1.628,pantryEdge);
 box(4.4,112,28.6,127,1.597,1.61,mats.frame);
 box(5,112.7,28,126.3,1.593,1.601,hood);
 for(let i=0;i<5;i++)box(5+i*1.3,110.88,5.87+i*1.3,111,1.65,1.664,mats.frame,false);
-for (const y of [0.31,0.57]) {
-  box(3,111.62,64,111.96,y,y+0.016,mats.frame);
-}
 const ceilingLight=material('#f8f7f0',{emissive:'#fff9e8',emissiveIntensity:1.45});
-for(const [f,x,z] of [[0,48,165],[0,105,221],[0,48,88],[0,26,227],[0,108,24],[0,71,36],
-    [1,36,58],[1,35,206],[1,108,218],[1,131,26],[1,91,68],[2,50,31],[2,49,141],[2,122,163],[2,109,91]]){
+const lampPoints=[[0,48,165],[0,105,221],[0,48,88],[0,26,227],[0,108,24],[0,71,36],
+    [1,36,58],[1,35,206],[1,108,218],[1,131,26],[1,91,68],[2,50,31],[2,49,141],[2,122,163],[2,109,91]];
+for(const [f,x,z] of lampPoints){
   const y=f*rise+ceiling;
-  oval(x,z,y-0.013,0.055,0.024,0.055,mats.white);
-  box(x-0.54,z-0.54,x+0.54,z+0.54,y-0.068,y-0.026,mats.white);
-  oval(x,z,y-0.085,0.034,0.043,0.034,ceilingLight);
+  spindle(scene,mats.white,x*unit,y-.011,z*unit,.053,.022);
+  spindle(scene,mats.frame,x*unit,y-.023,z*unit,.029,.003);
+  spindle(scene,mats.white,x*unit,y-.043,z*unit,.026,.038);
+  spindle(scene,pantryEdge,x*unit,y-.065,z*unit,.018,.009);
+  oval(x,z,y-.094,.032,.038,.032,ceilingLight);
 }
 const shoeOak=finish('paleOak');
 shoeOak.userData.bevel=0.002;
 const walnut=finish('walnut');
 const closetBack=material('#faf8f1',{emissive:'#fff6e1',emissiveIntensity:.16});
+const wardrobeRear=closetBack.clone();
+shadeJoinery(wardrobeRear,false);
+const fusumaPaper=finish('sheet',{color:'#f3efe6',clearcoat:0,roughness:.92,bumpMap:weave,bumpScale:.00032});
 const porcelain=finish('ceramic');
 const metal=finish('chrome');
 metal.userData.bevel=0.003;
@@ -1208,10 +1267,6 @@ for(const [x,z,r] of [[-.218,.217,.106],[.218,.217,.106],[0,.446,.087]]){
   }
 }
 combineFittings(rangeParts);
-for(const x of [4,23,37,52]) box(x,111.55,x+0.23,112.1,0.04,0.86,mats.frame);
-for(const y of [0.318,0.578]) {
-  box(3,111.39,64,111.68,y,y+0.013,metal);
-}
 // Switch plate, monitor and room control on the LDK side of the partition.
 const controlsCase=finish('sheet');
 controlsCase.userData.bevel=.0035;
@@ -1357,6 +1412,10 @@ function doorHardware(door,finish,level){
     fitting(group,easedBox(.22,.022,.031,.006),bathWhite,w*.5,.968,-.046);
     for(const x of [w*.5-.092,w*.5+.092])fitting(group,easedBox(.019,.022,.04,.003),bathWhite,x,.968,-.027);
     fitting(group,easedBox(.095,.017,.009,.003),bathAluminum,w*.52,.967,.018);
+  }else if(finish==='fusuma'){
+    leaf.remove(group);
+    fusumaPull(leaf,door,.071,level+.954,-.021);
+    return;
   }else if(type==='slide'){
     for(const side of [-1,1]){
       const x=finish==='sash'?(door.floor===2 ? .014:w-.014):w-.054;
@@ -1377,6 +1436,7 @@ function doorHardware(door,finish,level){
 // Openings traced from the two plan drawings. For hinged leaves, the pivot and
 // swing side are independent. The positions of sliding leaves are their pockets.
 const doors = [];
+const dishDrawer=buildDishDrawer();
 shoeStorage();
 function doorway(f, dir, fixed, start, end, options) {
   const {type='hinge', pivot='start', side=1, finish='wood', frame=true,
@@ -1475,6 +1535,10 @@ function doorway(f, dir, fixed, start, end, options) {
       for(let h=.16+1.7/21;h<1.85;h+=1.7/21)
         part(inset,inset+jambWidth,h,h+.0075,entryStop,.87);
     }
+  } else if(finish==='fusuma'){
+    part(.38,width-.38,.041,1.979,fusumaPaper);
+    for(const edge of [0,width-.38])part(edge,edge+.38,.026,1.995,mats.trim,1.11);
+    for(const h of [.026,1.979])part(.38,width-.38,h,h+.016,mats.trim,1.11);
   } else if (finish==='glass'&&f===2) {
     for(const x of [0,width-1.06])part(x,x+1.06,.023,2.005,mats.frame,1.16);
     for(const h of [.023,.56,1.948])part(1.06,width-1.06,h,h+.057,mats.frame,1.12);
@@ -1512,6 +1576,11 @@ function positionDoor(door) {
   if(door.affectedLights)for(const lamp of door.affectedLights)lamp.shadow.needsUpdate=true;
   if(door.catchArm)door.catchArm.rotation.z=(door.floor===2?1:-1)*Math.PI*.5*
     THREE.MathUtils.smoothstep(door.amount,0,.24);
+  if(door.basket){
+    door.basket.visible=door.amount>.001;
+    door.leaf.position.copy(door.closed).lerp(door.open,THREE.MathUtils.smoothstep(door.amount,0,1));
+    return;
+  }
   const slide=door.sash?THREE.MathUtils.smoothstep(door.amount,.24,1):door.amount;
   door.leaf.position.copy(door.closed).lerp(door.open,slide);
   door.leaf.rotation.y=door.closedAngle+door.delta*(door.shoe||door.closer||door.label.includes('玄関')?THREE.MathUtils.smoothstep(door.amount,0,1):door.amount);
@@ -1585,7 +1654,7 @@ function closet(f,dir,front,a,b,back,style) {
   const buried=dir==='v'&&f===1&&back===97;
   const inset=(dir==='v'&&back===145)||(dir==='h'&&back===130) ? .15 : 0;
   const rear=back+Math.sign(front-back)*inset;
-  if(!buried)side(a+1.32,b-1.32,rear-.5,rear+.5,.017,2.032,closetBack);
+  if(!buried)side(a+1.32,b-1.32,rear-.5,rear+.5,.017,2.032,style==='wardrobe'?wardrobeRear:closetBack);
   side(a+1.4,b-1.4,lo+0.25,hi-0.25,1.72,1.76,closetBack);
   side(a+1.4,b-1.4,lo+0.3,hi-0.3,0.018,0.041,style==='wardrobe'?mats.wood:framing);
   const direction=front>back?1:-1;
@@ -1593,9 +1662,15 @@ function closet(f,dir,front,a,b,back,style) {
   const label=style==='wardrobe'?'クローゼットの扉':'押し入れの扉';
   const options={defaultOpen:false,passage:false,frame:false,label};
   if (style==='sliding') {
-    const movable=doorway(f,dir,front,a+0.5,center+0.55,{...options,type:'slide',trackOffset:-1.28,side:1,finish:'white'});
-    const fixed=side(center-0.42,b-0.55,front-0.7,front+0.33,0.028,2.0,porcelain);
+    const movable=doorway(f,dir,front,a+0.5,center+0.55,{...options,type:'slide',trackOffset:-1.28,side:1,finish:'fusuma'});
+    const fixed=side(center-0.42,b-0.55,front-0.7,front+0.33,0.028,2.0,fusumaPaper);
     fixed.userData.door=movable;
+    for(const e of [center-.42,b-.93])
+      side(e,e+.38,front-.77,front+.35,.028,2,mats.trim).userData.door=movable;
+    for(const h of [.028,1.983])
+      side(center-.04,b-.93,front-.77,front+.35,h,h+.017,mats.trim).userData.door=movable;
+    fusumaPull(scene,movable,(b-2.4)*unit,y+.954,(front-.76)*unit);
+    for(const offset of [-1.28,-.18])side(a+.2,b-.2,front+offset-.11,front+offset+.11,.001,.006,mats.trim);
     side(a+1.45,b-1.4,lo+0.31,hi-0.31,0.82,0.86,closetBack);
   } else {
     const type=style==='wardrobe'?'fold':'hinge';
@@ -1606,6 +1681,12 @@ function closet(f,dir,front,a,b,back,style) {
     right.partner=left;
     if (style==='wardrobe') {
       const rod=(front+back)/2;
+      const lip=front-direction*1.18;
+      side(a+1.4,b-1.4,lip-.21,lip+.21,1.695,1.764,closetBack);
+      for(const edge of [a+1.47,b-1.82]){
+        side(edge,edge+.35,lo+1.38,hi-1.38,1.685,1.72,closetBack);
+        side(edge,edge+.35,lo+1.38,hi-1.38,.04,.103,mats.wood);
+      }
       const rail=(at,r,len)=>spindle(scene,metal,(dir==='h'?at:rod)*unit,y+1.59,
         (dir==='h'?rod:at)*unit,r,len,dir==='h'?'x':'z');
       rail(center,.0125,(b-a-2.7)*unit);
@@ -1632,7 +1713,7 @@ box(45.5,188.5,48.5,191,0,ceiling,mats.wall);
 box(50,130,72,132,rise,rise+ceiling,mats.wall);
 box(48,63,49,88,2*rise,2*rise+ceiling,mats.wall);
 box(97,133.5,98,136.5,2*rise,2*rise+ceiling,mats.wall);
-box(1.5,108,22,110,rise+2.032,rise+ceiling,mats.wall);
+box(1.5,108,22,110,rise+2.31,rise+ceiling,mats.wall);
 giVolumes.forEach(plasterShell);
 
 // Unit bath from the listing photos: rounded white tub under the rear window,
@@ -1831,6 +1912,7 @@ for (const item of house.furniture) {
   collisions[f].push(footprint);
 }
 
+detailFacade();
 box(-7,255,153,259,2.21,2.34,mats.roof);
 box(-7,259,153,267,2.15,2.25,mats.roof);
 const yard=material('#acaea3',{map:grain([239,238,235],14)});
@@ -2071,6 +2153,7 @@ function blocked(f,x,z,radius=3.05,planDoors=false) {
   if (f===0 && z>257 && (x>48||(x<4.4&&z>271&&z<281))) return true;
   if(f===0&&x<19.6+radius&&z>198-radius&&z<233+radius&&doors.some(d=>d.shoe&&d.low<eye&&
     (d.amount>.01||d.target)&&z>d.start-radius&&z<d.end+radius))return true;
+  if(f===0&&(dishDrawer.amount>.001||dishDrawer.target)&&x>25-radius&&x<37+radius&&z>98-radius&&z<112)return true;
   if (f===1 && x>=97 && x<121 && z>85 && z<135) return true;
   // Routes on the plan cannot cut across a flight at a constant elevation.
   if(planDoors&&x>121&&z<135&&z>(f===2?77:85)) return true;
@@ -2378,6 +2461,9 @@ function tapSurface(event) {
   const {targetFloor,flight,door}=hit.object.userData;
   if (door && door.floor===floor && hit.distance<3.65) {
     const closing=door.target===1;
+    if(door.basket&&!closing&&camera.position.x/unit>21&&camera.position.x/unit<41&&camera.position.z/unit>94){
+      locationLabel.textContent='少し下がって食洗機を開けてください';return;
+    }
     if(door.shoe&&!closing&&camera.position.x/unit<23&&camera.position.z/unit>194&&camera.position.z/unit<237){
       locationLabel.textContent='少し下がって下駄箱を開けてください';return;
     }
@@ -2751,7 +2837,7 @@ function advanceDoors(dt) {
   let animated=false;
   for (const door of doors) if (door.amount!==door.target) {
     const difference=door.target-door.amount;
-    door.amount+=Math.sign(difference)*Math.min(Math.abs(difference),dt*(door.closer?.closing?1/1.35:door.sash?2.52:door.shoe?1.75:door.label.includes('玄関')?1.45:2.9));
+    door.amount+=Math.sign(difference)*Math.min(Math.abs(difference),dt*(door.basket?1.32:door.closer?.closing?1/1.35:door.sash?2.52:door.shoe?1.75:door.label.includes('玄関')?1.45:2.9));
     positionDoor(door);
     animated=true;
   }

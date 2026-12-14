@@ -167,6 +167,26 @@ function buildNeighborhood(){
       for(let i=0;i<42;i++)put('leaf',clr,cx+rand()-.5,cy+rand()-.5,cz+rand()-.5,.16,.045,.095,rand()*3,a,rand()*3);
     }
   }
+  // Foliage seen through the LDK side sash. Its height and depth are
+  // approximate. Use the same instanced batches as the street planting.
+  const trunk=0x655444;
+  put('pipe',trunk,6.65,1.02,7.68,.022,2.54,.022);
+  for(let j=0;j<18;j++){
+    const u=j/18,side=j%2?1:-1;
+    const len=.32+.31*rand(),angle=side*(.56+rand()*.57);
+    const y=1.02+u*1.24,z=7.68;
+    put('pipe',trunk,6.65,y+len*Math.cos(angle)*.5,z+len*Math.sin(angle)*.5,.005,len,.005,angle);
+    for(let n=0;n<6;n++){
+      const t=len*(.55+rand()*.45),cx=6.65+(rand()-.5)*.39;
+      const cy=y+t*Math.cos(angle),cz=z+t*Math.sin(angle);
+      const shade=[0x527043,0x798e50,0x50683a,0x8b9e61][(n+j)%4];
+      for(let k=0;k<7;k++){
+        const a=k*2.4+angle;
+        put('leaf',shade,cx+.073*Math.cos(a),cy+rand()*.113,cz+.084*Math.sin(a),
+            .059,.009,.024,rand(),-a,.15+rand()*.67);
+      }
+    }
+  }
   const triangle=new THREE.Shape();
   triangle.moveTo(-.5,0);triangle.lineTo(0,1);triangle.lineTo(.5,0);triangle.closePath();
   const gable=new THREE.ExtrudeGeometry(triangle,{depth:1,bevelEnabled:false});
@@ -219,7 +239,7 @@ function buildNeighborhood(){
     const clusters=new Map();
     for(const item of items){
       const x=item[0].elements[12];
-      const key=name==='leaf'||name==='crown'?(x< -2?0:x<5?1:2):0;
+      const key=name==='leaf'||name==='crown'?(item[0].elements[14]<12?3:x< -2?0:x<5?1:2):0;
       if(!clusters.has(key))clusters.set(key,[]);
       clusters.get(key).push(item);
     }

@@ -116,3 +116,88 @@ function kitchenSink(){
   fitting(trim,easedBox(1.59,.008,.031,.003),worktop,45.75*unit,.902,130.46*unit);
   combineFittings(trim);
 }
+
+// The pull-out dishwasher in the appliance photograph. The bay is estimated
+// from the width of the adjacent grill. All moving dimensions are in metres.
+function buildDishDrawer(){
+  const a=25.15,b=36.95,mid=(a+b)/2;
+  const skin=finish('greyPanel',{color:'#bab7b2'});
+  skin.userData.bevel=.0017;
+  const inside=material('#50565a',{roughness:.4,metalness:.26});
+  const wire=material('#e1e3df',{roughness:.34,metalness:.18});
+  const satin=finish('aluminum',{roughness:.31,color:'#c2c0ba'});
+  // Recessed dark shadow gaps and folded aluminium finger pulls.
+  function front(l,r,low,high){
+    box(l+.055,111.52,r-.055,112.01,low+.003,high-.022,skin);
+    box(l+.06,111.48,r-.06,111.99,high-.022,high-.017,satin);
+    box(l+.06,111.31,r-.06,111.96,high-.008,high-.002,satin);
+    box(l+.06,111.31,r-.06,111.41,high-.016,high-.008,satin,false);
+  }
+  box(1.1,111.98,64.97,112,.041,.218,mats.frame);
+  for(const [l,r] of [[1.1,a],[b,65]]){
+    box(l,111.98,r,112,.218,.856,mats.frame);
+    front(l,r,.044,.218);
+    if(l===b){
+      front(l,r,.218,.535);
+      front(l,r,.535,.857);
+    }else{
+      front(l,r,.218,.415);front(l,r,.415,.647);
+      for(const [left,right] of [[l,4.9],[25,r]])front(left,right,.647,.857);
+    }
+  }
+  front(a,b,.044,.218);
+  box(a,112,b,127,.038,.217,cabinetStone);
+  box(a,127,b,132,.217,.66,cabinetStone);
+  box(a,112,b,126.99,.645,.66,inside);
+  box(a,111.58,b,112,.652,.856,skin);
+  box(a+.1,111.39,b-.1,111.66,.833,.845,satin);
+  const leaf=new THREE.Group(),basket=new THREE.Group();
+  const closed=new THREE.Vector3(mid*unit,0,112*unit);
+  const door={floor:0,dir:'h',fixed:112,start:a,end:b,span:b-a,width:b-a,
+    leaf,closed,open:closed.clone().add(new THREE.Vector3(0,0,-.49)),
+    type:'drawer',label:'食洗機',passage:false,amount:0,target:0,closedAngle:0,delta:0,basket};
+  function slab(parent,m,x,y,z,w,h,d,r=.002){
+    fitting(parent,easedBox(w,h,d,r),m,x,y,z);
+  }
+  slab(leaf,skin,0,.399,-.008,.446,.355,.022);
+  slab(leaf,satin,0,.61,-.009,.447,.065,.026);
+  slab(leaf,inside,0,.611,-.023,.243,.037,.006,.005);
+  slab(leaf,satin,0,.628,-.035,.252,.009,.029);
+  for(const x of [-.181,-.154,-.127,.118,.151,.184]){
+    slab(leaf,hood,x,.646,-.002,.02,.002,.018,.0006);
+    slab(leaf,inside,x,.6473,-.003,.009,.0007,.003,.0002);
+  }
+  for(let j=0;j<3;j++)slab(leaf,hood,.14+.027*j,.61,-.024,.022,.016,.005);
+  slab(leaf,mats.frame,0,.643,-.002,.444,.005,.035,.001);
+  slab(basket,inside,0,.259,.25,.416,.046,.5);
+  slab(basket,inside,0,.445,.491,.415,.345,.018);
+  slab(basket,inside,0,.448,.013,.414,.343,.018);
+  for(const s of [-1,1]){
+    slab(basket,inside,s*.202,.445,.25,.014,.34,.49);
+    slab(basket,satin,s*.208,.322,.25,.008,.028,.49);
+    slab(basket,satin,s*.201,.617,.25,.019,.009,.49);
+    slab(basket,wire,s*.18,.398,.25,.005,.005,.436);
+    for(let j=0;j<4;j++)slab(basket,wire,s*.18,.368,.05+j*.133,.005,.066,.005);
+  }
+  // Small-diameter coated wires share one indexed geometry after batching.
+  const rod=(x,y,z,w,h,d)=>fitting(basket,new THREE.BoxGeometry(w,h,d),wire,x,y,z);
+  for(let j=-4;j<=4;j++)rod(j*.044,.33,.25,.004,.004,.425);
+  for(let j=0;j<11;j++){
+    const z=.045+j*.041;
+    rod(0,.335,z,.365,.004,.004);
+    for(const x of [-.145,-.049,.056,.151])
+      rod(x,.39,z+.011,.004,.115,.004).rotation.x=.2;
+  }
+  for(const z of [.037,.463])rod(0,.398,z,.364,.005,.005);
+  for(const s of [-1,1])for(const z of [.267,.45]){
+    rod(s*.166,.425,z,.005,.18,.005);
+    rod(s*.166,.425,z-.074,.005,.18,.005).rotation.x=.67;
+  }
+  for(const x of [-.16,-.1,-.04,.02,.08,.14])
+    rod(x,.51,.36,.004,.004,.186);
+  for(const z of [.267,.45])rod(0,.514,z,.335,.005,.005);
+  combineFittings(leaf,door);
+  combineFittings(basket,door);
+  leaf.add(basket);scene.add(leaf);doors.push(door);positionDoor(door);
+  return door;
+}

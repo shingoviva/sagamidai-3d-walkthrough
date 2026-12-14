@@ -124,7 +124,7 @@ function filmPipeline(){
     const out=z>[255,255,191][floor];
     const idx=4*((floor*262+z+2)*151+x+2);
     const sky=out?1:lightAtlas.image.data[idx]/255||0;
-    desired=THREE.MathUtils.clamp(1.31-.42*sky+(out?-.1:0),.78,1.33);
+    desired=THREE.MathUtils.clamp(1.47-.50*sky+(out?-.18:0),.79,1.47);
   }
   function render(now,changed,reset){
     const preset=profiles[quality];
