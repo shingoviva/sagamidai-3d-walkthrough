@@ -192,11 +192,22 @@ function buildNeighborhood(){
         `);
       };
     }
-    const mesh=new THREE.InstancedMesh(geo[name],surface,items.length);
-    items.forEach(([matrix,color],i)=>{mesh.setMatrixAt(i,matrix);mesh.setColorAt(i,color);});
-    mesh.castShadow=name!=='leaf';mesh.receiveShadow=true;
-    mesh.raycast=()=>{};
-    group.add(mesh);
+    // The trees are separated by several metres. A single bounding sphere
+    // would submit every leaf even when only one tree is at the edge of view.
+    const clusters=new Map();
+    for(const item of items){
+      const x=item[0].elements[12];
+      const key=name==='leaf'||name==='crown'?(x< -2?0:x<5?1:2):0;
+      if(!clusters.has(key))clusters.set(key,[]);
+      clusters.get(key).push(item);
+    }
+    for(const cluster of clusters.values()){
+      const mesh=new THREE.InstancedMesh(geo[name],surface,cluster.length);
+      cluster.forEach(([matrix,color],i)=>{mesh.setMatrixAt(i,matrix);mesh.setColorAt(i,color);});
+      mesh.castShadow=name!=='leaf';mesh.receiveShadow=true;
+      mesh.raycast=()=>{};
+      group.add(mesh);
+    }
   }
   return group;
 }

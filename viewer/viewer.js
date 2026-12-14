@@ -597,23 +597,7 @@ function plasterShell(wallVolumes,f){
     const [a,b,c,d,e,f]=v.map((n,i)=>axes[i%3].indexOf(n));
     for(let z=c;z<f;z++) for(let y=b;y<e;y++) cells.fill(1,a+nx*(y+ny*z),d+nx*(y+ny*z));
   }
-  const pos=[],uv=[],index=[];
-  for(let i=0;i<cells.length;i++) if(cells[i]){
-    const p=[i%nx,Math.floor(i/nx)%ny,Math.floor(i/(nx*ny))];
-    for(let k=0;k<3;k++) for(const sign of [-1,1]){
-      if((sign>0||p[k]>0)&&cells[i+sign*step[k]]) continue;
-      const base=pos.length/3;
-      for(const [s,t] of [[0,0],[1,0],[1,1],[0,1]]){
-        const q=p.slice();
-        if(sign>0) q[k]++;
-        q[(k+1)%3]+=s; q[(k+2)%3]+=t;
-        const [x,y,z]=q.map((n,j)=>axes[j][n]);
-        pos.push(x,y,z);
-        uv.push((k===0?z:x)/finishes.wallpaper.size[0],(k===1?z:y)/finishes.wallpaper.size[1]);
-      }
-      for(const j of sign>0?[0,1,2,0,2,3]:[0,2,1,0,3,2]) index.push(base+j);
-    }
-  }
+  const {pos,uv,index}=wallRectangles(axes,cells,step);
   addProfiles(pos,index,f);
   const g=new THREE.BufferGeometry();
   g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
@@ -1169,6 +1153,7 @@ function doorway(f, dir, fixed, start, end, options) {
 }
 
 function positionDoor(door) {
+  if(door.affectedLights)for(const lamp of door.affectedLights)lamp.shadow.needsUpdate=true;
   door.leaf.position.copy(door.closed).lerp(door.open,door.amount);
   door.leaf.rotation.y=door.closedAngle+door.delta*door.amount;
   if (door.panel) door.panel.rotation.y=-door.delta*door.amount*1.91;
@@ -1230,7 +1215,12 @@ function closet(f,dir,front,a,b,back,style) {
   side(a,b,front-0.82,front+0.82,1.997,2.045,jamb);
   const framing=style==='wardrobe'?walnut:mats.trim;
   for (const edge of [a,b-1.35]) side(edge,edge+1.35,lo+0.07,hi-0.07,0.014,2.032,framing);
-  side(a+1.32,b-1.32,back-0.5,back+0.5,0.017,2.032,closetBack);
+  // Keep the lining just inside the cupboard. Where the partition already
+  // encloses its full thickness, there is no visible backing to draw.
+  const buried=dir==='v'&&f===1&&back===97;
+  const inset=(dir==='v'&&back===145)||(dir==='h'&&back===130) ? .15 : 0;
+  const rear=back+Math.sign(front-back)*inset;
+  if(!buried)side(a+1.32,b-1.32,rear-.5,rear+.5,.017,2.032,closetBack);
   side(a+1.4,b-1.4,lo+0.25,hi-0.25,1.72,1.76,closetBack);
   side(a+1.4,b-1.4,lo+0.3,hi-0.3,0.018,0.041,framing);
   const direction=front>back?1:-1;
@@ -1567,6 +1557,7 @@ function installSunControls(){
   };
   document.querySelector('#surroundings').onchange=event=>{
     showNeighbors=neighborhood.visible=event.target.checked;
+    for(const lamp of indoorLights)lamp.shadow.needsUpdate=true;
     const replacement=daylightAtlas();
     lightAtlas.image.data.set(replacement.image.data);lightAtlas.needsUpdate=true;replacement.dispose();
     schedule();
@@ -2366,6 +2357,7 @@ function start() {
 
   renderer.outputColorSpace=THREE.SRGBColorSpace;
   scene.environment=daylightReflections();
+  optimizeHouse();
   configureProbe();
   if (!renderer.extensions.has('EXT_color_buffer_float') &&
       !renderer.extensions.has('EXT_color_buffer_half_float')) {
