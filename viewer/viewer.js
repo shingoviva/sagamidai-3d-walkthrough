@@ -1183,7 +1183,16 @@ doorway(0,'v',47,191,214,{side:1,finish:'glass',label:'LDKの扉'});
 doorway(0,'v',46,30,50,{type:'fold',side:-1,finish:'bath',defaultOpen:false,enter:[31,47],label:'浴室の折れ戸'});
 doorway(0,'v',96,39,59,{type:'slide',trackOffset:-2.55,side:-1,finish:'white',label:'洗面室の引き戸'});
 doorway(0,'h',39,101,116,{side:1,finish:'wood',defaultOpen:false,enter:[109,30],label:'1階トイレの扉'});
-doorway(0,'h',40,125,143,{type:'fold',side:1,finish:'wood',defaultOpen:false,passage:false,label:'1階北側収納の折れ戸'});
+doorway(0,'h',39,125,143,{type:'fold',pivot:'end',side:1,finish:'wood',defaultOpen:false,passage:false,label:'1階北側収納の折れ戸'});
+// The WC and storage share a continuous lintel line. Door stops overlap
+// the leaf edges, avoiding a sightline above the closed doors.
+for(const [a,b] of [[101,116],[125,143]]){
+  wallSpan('h',38.29,a+.7,b-.7,1.982,2.023,jamb,.36);
+  for(const x of [a+.74,b-1.04])wallSpan('h',38.29,x,x+.3,0,1.99,jamb,.36);
+}
+wallSpan('v',94.36,38.42,39.45,0,2.046,jamb,.58);
+wallSpan('v',93.46,58.57,59.48,0,2.046,jamb,1.4);
+wallSpan('v',93.46,39,59,1.986,2.04,jamb,1.42);
 doorway(0,'v',121,63,78,{side:-1,finish:'wood',defaultOpen:false,passage:false,label:'1階ホール収納の扉'});
 doorway(1,'v',123,42,58,{type:'fold',side:-1,defaultOpen:false,passage:false,label:'2階ホール収納の折れ戸'});
 collisions[1].push([123,40,146,60]);
@@ -1259,7 +1268,7 @@ closet(2,'h',88,49,94,63,'wardrobe');
 // Seal small offsets where plan strokes meet door openings and built-ins.
 box(45.5,188.5,48.5,191,0,ceiling,mats.wall);
 
-box(96,37.5,99,39,0,ceiling,mats.wall);
+
 box(50,130,72,132,rise,rise+ceiling,mats.wall);
 box(48,63,49,88,2*rise,2*rise+ceiling,mats.wall);
 box(97,133.5,98,136.5,2*rise,2*rise+ceiling,mats.wall);
@@ -2254,9 +2263,9 @@ function installControls() {
   document.querySelector('#light').addEventListener('change',event=>{setLight(event.target.value); dismissMobilePanel(); event.target.blur();});
 }
 
-// Capture only at rest. The fallback sky remains active during capture so a
-// probe never samples its own render target. Share one filtered cubemap.
-let captureRoom=null,reflectionRevision=0;
+// Capture after a change of room or lighting. A fallback sky prevents a
+// probe from sampling itself. Blend successive prefiltered environments.
+let captureRoom=null,fadeRoom=null,reflectionRevision=0;
 function configureProbe(){
   if(!renderer.capabilities.isWebGL2||!renderer.extensions.has('EXT_color_buffer_float')) return;
   const size=mobileUi.matches?64:128;
@@ -2265,8 +2274,24 @@ function configureProbe(){
   const pmrem=new THREE.PMREMGenerator(renderer);
   const mirrors=scene.children.filter(o=>o.isReflector);
   const lastPosition=new THREE.Vector3(Infinity,Infinity,Infinity);
-  let filtered=null,revision=-1;
-  captureRoom=()=>{
+  const stage=new THREE.Scene(),lens=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
+  const uniforms={before:{value:null},after:{value:null},factor:{value:1}};
+  stage.add(new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({
+    uniforms,toneMapped:false,depthTest:false,depthWrite:false,
+    vertexShader:'varying vec2 v; void main(){v=uv;gl_Position=vec4(position.xy,0.,1.);}',
+    fragmentShader:'varying vec2 v;uniform sampler2D before,after;uniform float factor;void main(){gl_FragColor=mix(texture2D(before,v),texture2D(after,v),factor);}'
+  })));
+  const captures=[null,null];
+  let active=0,display=null,revision=-1,fadeStart=-Infinity;
+  fadeRoom=now=>{
+    if(!display||fadeStart===-Infinity)return false;
+    uniforms.factor.value=THREE.MathUtils.smoothstep(now-fadeStart,0,230);
+    renderer.setRenderTarget(display);renderer.render(stage,lens);renderer.setRenderTarget(null);
+    if(uniforms.factor.value>=1)fadeStart=-Infinity;
+    return true;
+  };
+  captureRoom=now=>{
+    if(fadeStart!==-Infinity)return false;
     if(revision===reflectionRevision&&camera.position.distanceToSquared(lastPosition)<1.0) return false;
     const prior=mirrors.map(m=>m.visible);
     for(const m of mirrors) m.visible=false;
@@ -2274,12 +2299,20 @@ function configureProbe(){
     try{
       probe.position.copy(camera.position);
       probe.update(renderer,scene);
-      filtered=pmrem.fromCubemap(target.texture,filtered);
+      active=1-active;
+      const filtered=captures[active]=pmrem.fromCubemap(target.texture,captures[active]);
+      if(!display){
+        display=new THREE.WebGLRenderTarget(filtered.width,filtered.height,{type:THREE.HalfFloatType,depthBuffer:false});
+        display.texture.mapping=THREE.CubeUVReflectionMapping;
+      }
+      uniforms.before.value=captures[1-active]?.texture||filtered.texture;
+      uniforms.after.value=filtered.texture;
+      fadeStart=now;
       revision=reflectionRevision;
       lastPosition.copy(camera.position);
     } finally {
       for(const [i,m] of mirrors.entries()) m.visible=prior[i];
-      for(const m of reflective) m.envMap=filtered?.texture??null;
+      for(const m of reflective) m.envMap=display?.texture??null;
     }
     return true;
   };
@@ -2330,7 +2363,7 @@ function advanceDoors(dt) {
 
 function start() {
   renderer=new THREE.WebGLRenderer({antialias:true});
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.65));
+
   renderer.outputColorSpace=THREE.SRGBColorSpace;
   scene.environment=daylightReflections();
   configureProbe();
@@ -2367,9 +2400,18 @@ function start() {
     camera.aspect=width/height;
     baseFov=THREE.MathUtils.clamp(deg(2*Math.atan(Math.tan(rad(90)/2)/camera.aspect)),38,88);
     setFov(deg(2*Math.atan(Math.tan(rad(baseFov)/2)*zoom)));
+    const preset=profiles[quality];
+    // Fit the device once per viewport, never lower resolution during motion.
+    const ratio=Math.min(window.devicePixelRatio,preset.dpr,Math.sqrt(preset.limit/(width*height)));
+    renderer.setPixelRatio(ratio);
     renderer.setSize(width,height,false);
     renderer.shadowMap.needsUpdate=true;
   };
+  qualityInput.addEventListener('change',()=>{
+    quality=qualityInput.value;
+    try{localStorage.setItem('tour-quality',quality);}catch{}
+    resize();qualityInput.blur();
+  });
   new ResizeObserver(resize).observe(view);
   resize();
   installControls();
@@ -2380,7 +2422,7 @@ function start() {
   go(0,rooms[0].length-1);
   locationLabel.textContent='玄関ポーチ · 扉をタップ';
   let last=performance.now();
-  let previousFrame="",probeAfter=Infinity;
+  let previousFrame="",probeAfter=0,lastProbe=-Infinity;
   renderer.setAnimationLoop(now=>{
     const dt=Math.min((now-last)/1000,0.04);
     if (route.length||autoStair) followRoute(dt); else move(dt);
@@ -2392,13 +2434,19 @@ function start() {
       reflectionRevision++;
       renderer.shadowMap.needsUpdate=true;
     }
-    if(frame!==previousFrame||renderer.shadowMap.needsUpdate) probeAfter=now+420;
-    if(captureRoom&&now>=probeAfter&&!pointers.size&&!route.length&&!autoStair){
-      probeAfter=Infinity;
-      if(captureRoom()) previousFrame='';
+    const reset=renderer.shadowMap.needsUpdate;
+    const moved=frame!==previousFrame;
+    if(moved||reset)probeAfter=now+90;
+    const fading=fadeRoom?.(now)||false;
+    const due=now>=probeAfter||(moved&&quality!=='light'&&now-lastProbe>650);
+    let captured=false;
+    if(captureRoom&&due&&!fading&&!animated&&!reset&&now-lastProbe>260){
+      captured=captureRoom(now);
+      if(captured){lastProbe=now;fadeRoom(now);}
+      if(now>=probeAfter)probeAfter=Infinity;
     }
-    const changed=frame!==previousFrame||renderer.shadowMap.needsUpdate;
-    if(film)film.render(now,changed);
+    const changed=moved||reset||fading||captured;
+    if(film)film.render(now,changed,reset);
     else if(changed)renderer.render(scene,camera);
     if (changed) {
       previousFrame=frame;

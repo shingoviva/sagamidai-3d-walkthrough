@@ -69,8 +69,8 @@ window.sagamidaiLoading=(()=>{
   };
 })();
 </script>
-<link rel="stylesheet" href="viewer/viewer.css?v=20261214-street">
-<script defer src="viewer/plan-lock.js?v=20261214-street"></script>
+<link rel="stylesheet" href="viewer/viewer.css?v=20261214-motion">
+<script defer src="viewer/plan-lock.js?v=20261214-motion"></script>
 </head>
 <body>
 <main id="view" aria-label="住宅の3D内覧" aria-busy="true"></main>
@@ -117,6 +117,7 @@ window.sagamidaiLoading=(()=>{
       <p>日本時間。隣家の位置と高さは写真からの推定です。月を選ぶと、その月の15日で計算します。</p>
     </div>
   </details>
+  <label class="quality-label">画質<select id="quality" aria-label="画質"><option value="high">最高画質</option><option value="balanced" selected>バランス</option><option value="light">軽量</option></select></label>
   <div class="dock-actions">
     <div id="stairs" class="levels" aria-label="階段で移動"></div>
     <button id="wide-toggle" type="button" aria-pressed="false">横長表示</button>
@@ -183,7 +184,7 @@ document.querySelector('#unlock').onsubmit=async e=>{
   for(const path of ['three.min.js','reflector.js','finishes.js','pbr-maps.js','neighborhood.js','detailing.js','film.js','viewer.js']){
     const el=document.createElement('script');
     el.async=false;
-    el.src='viewer/'+path+'?v=20261214-street';
+    el.src='viewer/'+path+'?v=20261214-motion';
     document.head.append(el);
   }
 };
