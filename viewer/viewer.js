@@ -1550,7 +1550,7 @@ doorway(1,'v',117,18,34,{side:-1,defaultOpen:false,enter:[132,29],label:'2階ト
 doorway(2,'h',61,98,119,{type:'slide',trackOffset:-2.55,side:-1,label:'6.5帖洋室の引き戸'});
 doorway(2,'v',97,90,113,{pivot:'end',side:-1,label:'9帖洋室の扉'});
 doorway(2,'h',135,98,119,{type:'slide',side:1,label:'書斎の引き戸'});
-doorway(2,'h',191,97,119,{pivot:'end',side:1,finish:'glass',label:'書斎バルコニーの扉'});
+doorway(2,'h',191,97,119,{pivot:'end',side:1,finish:'glass',defaultOpen:false,label:'書斎バルコニーの扉'});
 
 for (const {f,fixed,a,b,side,sill,head,pane} of balconySliders) {
   const sash=doorway(f,'h',fixed,a,b,{type:'slide',side,sill,head,finish:'sash',frame:false,
@@ -2031,7 +2031,7 @@ function onLevel(){
 }
 function switchFloor(destination) {
   if (destination===floor) return;
-  if (onLevel() &&
+  if (onLevel() && (floor!==0 || camera.position.z<253*unit) &&
       walkable(floor,camera.position.x/unit,camera.position.z/unit)) {
     floorViews.set(floor,{position:camera.position.clone(),yaw,pitch,
       selection:roomSelect.value,label:locationLabel.textContent});
@@ -2039,7 +2039,7 @@ function switchFloor(destination) {
   const saved=floorViews.get(destination);
   const valid=saved&&walkable(destination,saved.position.x/unit,saved.position.z/unit);
   if (!valid) {
-    go(destination,destination===0?rooms[0].length-1:0);
+    go(destination);
     return;
   }
   route=[];
