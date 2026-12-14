@@ -327,13 +327,34 @@ function readSkyTransfer(){
       data[3*k+1]=.25*(((v>>5)&63)/63)**2;
       data[3*k+2]=.25*((v&31)/31)**2;
     }
+    // Older Cycles files ended the lower storeys one row inside the facade.
+    // Extend only the missing diffuse sky samples from the adjacent air row.
+    // Direct light, lamp visibility and bounced light use the full live grid.
+    for(let f=0;f<2;f++)for(let y=0;y<giH;y++){
+      const row=3*(f*giSize+y*giLayer+(giD-2)*giW);
+      if(!data.subarray(row,row+3*giW).some(v=>v>0))
+        data.copyWithin(row,row-3*giW,row);
+    }
     return data;
   });
 }
 const skyTransfer=readSkyTransfer();
+// At the facade, a partition can occupy both adjacent probe columns.
+// Keep the sample on its room side even if the surface normal runs along
+// the partition (floor, ceiling or perpendicular wall).
+const facadeProbes=house.walls.map((walls,f)=>{
+  const front=f===2?191:255;
+  const divider=walls.find(([x,z,u,v])=>x===u&&x>0&&x<146&&v===front&&z<v);
+  const [x,z]=divider??[-100,front];
+  const col=t=>Math.round(t*(giW-1)/146);
+  return new THREE.Vector4(x,z,col(x-1.5)-1,col(x+1.5)+1);
+});
 function buildTransport(f){
   const sx=146*unit/(giW-1),sz=255*unit/(giD-1),sy=ceiling/giH;
-  const solid=new Uint8Array(giSize),depth=f===2?39:51;
+  // Use the same physical wall for both the transport grid and the shader.
+  const front=f===2?191:255;
+  const depth=Math.round(front*unit/sz);
+  const solid=new Uint8Array(giSize);
   const index=(x,y,z)=>x+z*giW+y*giLayer;
   function block(x,y,z,u,v,w,kind){
     const lo=Math.max(0,Math.round(x/sx)),hi=Math.min(giW-1,Math.round(u/sx));
@@ -352,7 +373,6 @@ function buildTransport(f){
     block(0,0,64*unit,69*unit,0.88,78*unit,2);
   }
   // Resolve the exterior envelope explicitly so narrow windows survive voxelisation.
-  const front=f===2?191:255;
   for(let y=0;y<giH;y++) for(let z=0;z<=depth;z++) for(let x=0;x<giW;x++){
     if(x&&x<giW-1&&z&&z<depth) continue;
     const horizontal=z===0||z===depth;
@@ -671,6 +691,7 @@ function roomShading(mat, baseboard = false) {
       diffuseColor.rgb=mix(untinted,diffuseColor.rgb,surfaceContrast);
     `);
     shader.uniforms.giField={value:giTexture};
+    shader.uniforms.facadeProbes={value:facadeProbes};
     shader.uniforms.atlas={value:lightAtlas};
     shader.uniforms.houseBounce=indirectStrength;
     shader.uniforms.houseTint=indirectTint;
@@ -683,9 +704,17 @@ uniform float houseBounce;
 uniform vec3 houseTint;
 uniform sampler2D atlas;
 uniform sampler2D giField;
+uniform vec4 facadeProbes[3];
 vec3 sampleGI(vec3 p,vec3 n,float level){
   vec3 probe=p+n*0.21;
   vec2 plan=clamp(probe.xz/0.03832/vec2(146.,255.)*vec2(30.,52.),vec2(0.),vec2(30.,52.));
+  vec2 pos=p.xz/.03832;
+  float front=level<1.5?255.:191.;
+  if(pos.y<=front){
+    vec4 wall=level<.5?facadeProbes[0]:level<1.5?facadeProbes[1]:facadeProbes[2];
+    float roomX=pos.x<wall.x?min(plan.x,wall.z):max(plan.x,wall.w);
+    plan.x=mix(plan.x,roomX,smoothstep(wall.y,wall.y+5.,pos.y));
+  }
   float y=clamp((probe.y-level*2.7)*12./2.43-0.5,0.,11.);
   vec2 uv=(plan+vec2(0.5,0.5+(floor(y)+12.*clamp(level,0.,2.))*53.))/vec2(31.,1908.);
   vec4 field=mix(texture2D(giField,uv),texture2D(giField,uv+vec2(0.,1./36.)),fract(y));

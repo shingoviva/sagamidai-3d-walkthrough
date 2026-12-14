@@ -70,8 +70,8 @@ window.sagamidaiLoading=(()=>{
   };
 })();
 </script>
-<link rel="stylesheet" href="viewer/viewer.css?v=20261215-washitsu">
-<script defer src="viewer/plan-lock.js?v=20261215-washitsu"></script>
+<link rel="stylesheet" href="viewer/viewer.css?v=20261215-facadegi">
+<script defer src="viewer/plan-lock.js?v=20261215-facadegi"></script>
 </head>
 <body>
 <main id="view" aria-label="住宅の3D内覧" aria-busy="true"></main>
@@ -215,7 +215,7 @@ document.querySelector('#unlock').onsubmit=async e=>{
   for(const path of ['three.min.js','reflector.js','finishes.js','pbr-maps.js','neighborhood.js','detailing.js','film.js','daylight.js','optimize.js','entry.js','wetroom.js','sink.js','framing.js','curtains.js','viewer.js']){
     const el=document.createElement('script');
     el.async=false;
-    el.src='viewer/'+path+'?v=20261215-washitsu';
+    el.src='viewer/'+path+'?v=20261215-facadegi';
     document.head.append(el);
   }
 };
