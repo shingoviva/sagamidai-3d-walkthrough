@@ -169,3 +169,29 @@ header {gap:clamp(10px,3vw,26px)}
 @media (max-height:490px) and (pointer:coarse) {
   #map {height:calc(100dvh - 172px)}
 }
+
+#sun-panel{font-size:12px;border-block:1px solid var(--border);padding:0 3px}
+#sun-panel summary{padding:9px 0;font-weight:600}
+#sun-summary,#sun-panel output{float:right;color:var(--accent);font-variant-numeric:tabular-nums}
+#sun-panel>div{max-width:none;padding:4px 0 8px}
+#sun-panel label{display:block;line-height:1.7}
+#sun-panel input{accent-color:var(--accent);vertical-align:middle}
+#sun-panel input[type=range]{display:block;width:100%;margin:0;height:30px;touch-action:pan-y}
+#sun-panel p{font-size:11px;line-height:1.55;color:var(--muted);margin:6px 0 0}
+#controls:has(#sun-panel[open]){max-height:calc(100dvh - 125px);overflow-y:auto}
+@media(max-width:660px),(max-height:490px) and (pointer:coarse){
+ #controls{max-height:calc(100dvh - 100px)}
+ #sun-panel{font-size:13px}
+ #sun-panel summary{padding:12px 0}
+ #sun-panel input[type=range]{height:37px}
+}
+@media(max-width:660px),(max-height:490px) and (pointer:coarse){
+ body[data-panel=controls]:has(#sun-panel[open]) #sheet-backdrop{display:none}
+ #controls:has(#sun-panel[open]) {padding:4px 12px;gap:0}
+ #controls:has(#sun-panel[open])>:not(#sun-panel){display:none}
+ #sun-panel[open]{border:0}
+ #sun-panel[open]>div{display:grid;grid-template-columns:1fr 1fr;gap:0 18px;padding:0 0 3px}
+ #sun-panel label:has(input[type=checkbox]),#sun-panel p{grid-column:1/-1}
+ #sun-panel label:has(input[type=checkbox]){display:flex;align-items:center;min-height:36px;gap:5px}
+ #sun-panel p{margin:0 0 4px}
+}

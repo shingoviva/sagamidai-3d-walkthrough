@@ -7,7 +7,7 @@ const ceiling = 2.43;
 const eye = 1.21;
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#b9cdd9');
-scene.fog = new THREE.Fog('#dbe7eb', 10, 25);
+scene.fog = new THREE.Fog('#dbe7eb', 10, 32);
 const camera = new THREE.PerspectiveCamera(68, 1, 0.035, 43);
 camera.rotation.order = 'YXZ';
 const collisions = [[], [], []];
@@ -151,12 +151,17 @@ function daylightAtlas(){
     const lights=[];
     for(const [dir,line,a,b,sill,head,kind] of house.windows[f]){
       const count=Math.ceil((b-a)/6);
-      const flux=(head-sill)*(b-a)*unit*(kind==='clear'?1:0.56)/count;
+      const skyFraction=windowSky(dir==='h',line,(a+b)/2,f*rise+(sill+head)/2);
+      const flux=(head-sill)*(b-a)*unit*(kind==='clear'?1:0.56)*skyFraction/count;
       for(let i=0;i<count;i++){
         const u=a+(i+0.5)*(b-a)/count,v=line===0?1:line-1;
         lights.push(dir==='h'?[u,v,flux,true]:[v,u,flux,false]);
       }
     }
+    // Contact shadows baked once per plan in the unused atlas channel.
+    const bases=[[[1,198,11,233],[2,2,44,30],[47,3,74,16],[104,4,112,21]],
+      [[2,133,50,157],[97,159,145,181],[72,4,97,34],[129,5,137,22],[98,3,115,16]],
+      [[2,63,94,88],[119,2,145,59]]][f];
     const blocks=walls.filter(([a,b,c,d])=>!(a===c&&(a===0||a===146)||b===d&&(b===0||b===(f===2?191:255))));
     for(let j=0;j<h;j++) for(let i=0;i<w;i++){
       const x=i-2,z=j-2,idx=((f*h+j)*w+i)*4;
@@ -181,7 +186,12 @@ function daylightAtlas(){
       pixels[idx]=Math.round(255*(1-Math.exp(-power*0.82)));
       pixels[idx+1]=255*Math.exp(-Math.max(0,dx-1.5)*0.19);
       pixels[idx+2]=255*Math.exp(-Math.max(0,dz-1.5)*0.19);
-      pixels[idx+3]=255;
+      let nearBase=35;
+      for(const [a,b,c,d] of bases){
+        const u=Math.max(0,a-x,x-c),v=Math.max(0,b-z,z-d);
+        nearBase=Math.min(nearBase,Math.sqrt(u*u+v*v));
+      }
+      pixels[idx+3]=Math.round(255*(1-.5*Math.exp(-nearBase*.70)-.12*Math.exp(-nearBase*.21)));
     }
     // Soften penumbrae from finite window samples.
     for(let pass=0;pass<6;pass++){
@@ -264,7 +274,12 @@ function buildTransport(f){
       const a=Math.round(x),b=Math.round(y),c=Math.round(z);
       if(b<0||b>=giH) return sun?0:last;
       const j=index(a,b,c);
-      if(solid[j]) return sun?(solid[j]===3?1:solid[j]===4?0.18:0):last;
+      if(solid[j]){
+        if(!sun)return last;
+        if(solid[j]<3)return 0;
+        if(showNeighbors&&blockedSky(x*sx,f*rise+(y+.5)*sy,z*sz,dx*sx,dy*sy,dz*sz))return 0;
+        return solid[j]===3?1:.18;
+      }
       last=j;
     }
     return sun?0:last;
@@ -403,13 +418,14 @@ float level=floor((vHousePosition.y+0.002)/2.7);
 float h=mod(vHousePosition.y+0.002,2.7);
 vec2 lookup=clamp(planPos+2.5,vec2(0.5),vec2(150.5,261.5));
 lookup.y+=clamp(level,0.0,2.0)*262.0;
-vec3 sampleLight=texture2D(atlas,lookup/vec2(151.0,786.0)).rgb;
+vec4 sampleLight=texture2D(atlas,lookup/vec2(151.0,786.0));
 // Use the geometric normal for probe placement, not the fine wallpaper grain.
 vec3 worldN=normalize(cross(dFdx(vHousePosition),dFdy(vHousePosition)));
 vec3 faceAxis=abs(worldN);
 float contact=dot(sampleLight.gb,vec2(1.0)-faceAxis.xz);
 // One continuous contact falloff, without voxel occlusion a second time.
 float ao=exp(-contact*0.26);
+if(h<0.01&&faceAxis.y>.95) ao*=sampleLight.a;
 float edgeY=min(h,abs(2.43-h));
 ao*=1.0-0.29*exp(-edgeY*10.0)*(1.0-faceAxis.y);
 if(h<0.01 && level==0.0){
@@ -573,7 +589,7 @@ function addBalconySash(f,fixed,a,b,sill,head) {
 
 // Union the wall volumes on their exact breakpoints. Emit only boundary faces,
 // including jambs and lintels. Corners share vertices at identical coordinates.
-function plasterShell(wallVolumes){
+function plasterShell(wallVolumes,f){
   const axes=[0,1,2].map(i=>Array.from(new Set(wallVolumes.flatMap(v=>[v[i],v[i+3]]))).sort((a,b)=>a-b));
   const [nx,ny,nz]=axes.map(a=>a.length);
   const step=[1,nx,nx*ny], cells=new Uint8Array(nx*ny*nz);
@@ -598,6 +614,7 @@ function plasterShell(wallVolumes){
       for(const j of sign>0?[0,1,2,0,2,3]:[0,2,1,0,3,2]) index.push(base+j);
     }
   }
+  addProfiles(pos,index,f);
   const g=new THREE.BufferGeometry();
   g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
   g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
@@ -943,6 +960,7 @@ function planarMirror(name,x,y,z,width,height,angle=0) {
   scene.add(mirror);
   return mirror;
 }
+const entranceFinish=material('#514942',{roughness:.37,envMapIntensity:.65});
 const doorWood=finish('walnut');
 doorWood.userData.bevel=0.0018;
 const jamb=finish('rail');
@@ -1110,17 +1128,17 @@ function doorway(f, dir, fixed, start, end, options) {
   else if (finish==='entrance') {
     const inset=width*0.25;
     const jambWidth=width>14?4.1:4.5;
-    part(0,inset,0.022,1.995,mats.frame);
-    part(inset+jambWidth,width,0.022,1.995,mats.frame);
+    part(0,inset,0.022,1.995,entranceFinish);
+    part(inset+jambWidth,width,0.022,1.995,entranceFinish);
     part(inset,inset+jambWidth,0.16,1.86,mats.frost,0.40);
-    for (const h of [0.026,1.86]) part(inset,inset+jambWidth,h,h+0.15,mats.frame);
-    if(width>14) part(width-.10,width+.23,.025,2.002,mats.frame,.47);
+    for (const h of [0.026,1.86]) part(inset,inset+jambWidth,h,h+0.15,entranceFinish);
+    if(width>14) part(width-.10,width+.23,.025,2.002,entranceFinish,.47);
     if(width>14) for(let n=1;n<=2;n++){
       const u=inset+n*jambWidth/3;
-      part(u-.045,u+.045,.16,1.86,mats.frame,.64);
+      part(u-.045,u+.045,.16,1.86,entranceFinish,.64);
     }
     if (width>14) for (let h=0.26;h<1.86;h+=0.12) {
-      part(inset,inset+jambWidth,h,h+0.013,mats.frame,0.62);
+      part(inset,inset+jambWidth,h,h+0.013,entranceFinish,0.62);
     }
   } else if (finish==='glass') {
     part(0,1.05,0.022,1.995,doorWood);
@@ -1246,7 +1264,7 @@ box(50,130,72,132,rise,rise+ceiling,mats.wall);
 box(48,63,49,88,2*rise,2*rise+ceiling,mats.wall);
 box(97,133.5,98,136.5,2*rise,2*rise+ceiling,mats.wall);
 box(1.5,108,22,110,rise+2.032,rise+ceiling,mats.wall);
-for(const volumes of giVolumes) plasterShell(volumes);
+giVolumes.forEach(plasterShell);
 
 // Unit bath from the listing photos: rounded white tub under the rear window,
 // dark shower panel on the end wall, and a full-height mirror and shower rail.
@@ -1500,11 +1518,51 @@ for (const item of house.furniture) {
 box(-7,255,153,259,2.21,2.34,mats.roof);
 box(-7,259,153,267,2.15,2.25,mats.roof);
 box(-760,-750,900,1010,-0.38,-0.24,material('#acaea3',{map:grain([239,238,235],14)}),false);
-box(-12,270,153,356,-0.25,-0.22,material('#bab8b0'),false);
-box(-12,356,153,405,-0.251,-0.223,material('#757a7c'),false);
+const screenMat=makeScreen();
+const porchFinish=finish('entryTile');
+for(let j=0;j<4;j++)for(let i=0;i<6;i++)
+  box(i*8.16+.045,259+j*8+.04,(i+1)*8.16-.045,259+(j+1)*8-.04,0,.005,porchFinish,false).userData.targetFloor=0;
 
-// A neutral, non-site-specific sky gives the glazing a graduated daylight
-// backdrop without inventing a view of neighboring properties.
+detailOpenings();
+const neighborhood=buildNeighborhood();
+
+const monthControl=document.querySelector('#month'),hourControl=document.querySelector('#hour');
+let selectedMode='morning',lightFrame=0;
+function selectedDate(){
+  const month=Number(monthControl.value);
+  if(!month)return new Date();
+  return new Date(Date.UTC(new Date(Date.now()+32400000).getUTCFullYear(),month-1,15,3));
+}
+function clockText(minutes){
+  return Math.floor(minutes/60)+':'+String(minutes%60).padStart(2,'0');
+}
+function sunLabels(){
+  const month=Number(monthControl.value),minutes=Number(hourControl.value);
+  const text=month?month+'月15日':'今日';
+  document.querySelector('#month-label').textContent=text;
+  document.querySelector('#hour-label').textContent=clockText(minutes);
+  document.querySelector('#sun-summary').textContent=text+' · '+clockText(minutes);
+  monthControl.setAttribute('aria-valuetext',text);
+  hourControl.setAttribute('aria-valuetext',clockText(minutes));
+}
+function installSunControls(){
+  const schedule=()=>{
+    sunLabels();
+    if(!lightFrame)lightFrame=requestAnimationFrame(()=>{lightFrame=0;setLight(selectedMode);});
+  };
+  monthControl.oninput=schedule;
+  hourControl.oninput=()=>{
+    selectedMode='custom';
+    document.querySelector('#light').value='custom';
+    schedule();
+  };
+  document.querySelector('#surroundings').onchange=event=>{
+    showNeighbors=neighborhood.visible=event.target.checked;
+    const replacement=daylightAtlas();
+    lightAtlas.image.data.set(replacement.image.data);lightAtlas.needsUpdate=true;replacement.dispose();
+    schedule();
+  };
+}
 const skyUniforms={
   zenith:{value:new THREE.Color()},
   horizon:{value:new THREE.Color()},
@@ -1512,7 +1570,7 @@ const skyUniforms={
   sunVector:{value:new THREE.Vector3()},
   glowWeight:{value:0}
 };
-const skyDome=new THREE.Mesh(new THREE.SphereGeometry(29,40,20),new THREE.ShaderMaterial({
+const skyDome=new THREE.Mesh(new THREE.SphereGeometry(33,40,20),new THREE.ShaderMaterial({
   side:THREE.BackSide,depthWrite:false,uniforms:skyUniforms,
   vertexShader:`
     varying vec3 skyDirection;
@@ -1525,11 +1583,21 @@ const skyDome=new THREE.Mesh(new THREE.SphereGeometry(29,40,20),new THREE.Shader
     varying vec3 skyDirection;
     uniform vec3 zenith,horizon,glow,sunVector;
     uniform float glowWeight;
+    float hash21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*435.27);}
+    float cloudNoise(vec2 p){
+      vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+      return mix(mix(hash21(i),hash21(i+vec2(1,0)),f.x),mix(hash21(i+vec2(0,1)),hash21(i+1.),f.x),f.y);
+    }
     void main(){
       vec3 ray=normalize(skyDirection);
       float altitude=smoothstep(-0.13,0.68,ray.y);
       float warmHaze=pow(max(0.0,dot(ray,sunVector)),7.0)*glowWeight;
-      gl_FragColor=vec4(mix(horizon,zenith,altitude)+glow*warmHaze,1.0);
+      vec2 st=ray.xz/max(ray.y+.12,.14)*2.;
+      float pattern=cloudNoise(st)*.52+cloudNoise(st*2.3)*.28+cloudNoise(st*5.2)*.14+cloudNoise(st*11.)*.06;
+      float clouds=smoothstep(.48,.79,pattern)*smoothstep(.025,.3,ray.y);
+      vec3 color=mix(horizon,zenith,altitude)+glow*warmHaze;
+      gl_FragColor=vec4(mix(color,horizon*1.54,clouds*.76),1.);
+
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
     }
@@ -1554,28 +1622,46 @@ const lightStates = {
 };
 function setLight(mode) {
   reflectionRevision++;
-  const [hour,sunColor,sunPower,skyColor,skyPower,fill] = lightStates[mode];
-  const sun=solarVector(hour);
+  selectedMode=mode;
+  const manual=mode==='custom';
+  const hour=manual?Number(hourControl.value)/60:lightStates[mode][0];
+  if(!manual)hourControl.value=hour*60;
+  sunLabels();
+  const sun=solarVector(hour,selectedDate());
+  const start=manual?(hour<=12?'morning':'noon'):mode;
+  const end=manual?(hour<=12?'noon':'late'):mode;
+  const t=manual?THREE.MathUtils.smoothstep(hour,lightStates[start][0],lightStates[end][0]):0;
+  const mix=(a,b)=>THREE.MathUtils.lerp(a,b,t);
+  const tint=(a,b)=>new THREE.Color(a).lerp(new THREE.Color(b),t);
+  const level=i=>mix(lightStates[start][i],lightStates[end][i]);
+  const sunColor=tint(lightStates[start][1],lightStates[end][1]),sunPower=level(2);
+  const skyColor=tint(lightStates[start][3],lightStates[end][3]),skyPower=level(4),fill=level(5);
+  const twilight=THREE.MathUtils.smoothstep(sun.y,-.10,.14);
   daylight.position.copy(daylight.target.position).addScaledVector(sun,30);
-  daylight.color.set(sunColor);
+  daylight.color.copy(sunColor);
   daylight.intensity=sunPower*THREE.MathUtils.smoothstep(sun.y,0,0.22);
   updateGI(sun,daylight.intensity,daylight.color);
-  const [skyTop,skyHorizon,haze]=skyPalette[mode];
-  skyUniforms.zenith.value.set(skyTop);
-  skyUniforms.horizon.value.set(skyHorizon);
-  scene.fog.color.set(skyHorizon);
+  const skyTop=tint(skyPalette[start][0],skyPalette[end][0]);
+  const skyHorizon=tint(skyPalette[start][1],skyPalette[end][1]);
+  const haze=mix(skyPalette[start][2],skyPalette[end][2]);
+  skyUniforms.zenith.value.set(skyTop).multiplyScalar(.09+.91*twilight);
+  skyUniforms.horizon.value.set(skyHorizon).multiplyScalar(.14+.86*twilight);
+  scene.fog.color.copy(skyUniforms.horizon.value);
   skyUniforms.glow.value.set(sunColor);
   skyUniforms.glowWeight.value=haze;
   skyUniforms.sunVector.value.copy(daylight.position).sub(daylight.target.position).normalize();
   ambient.color.set(skyColor);
-  ambient.intensity=skyPower*0.64;
+  ambient.intensity=skyPower*.64*(.25+.75*twilight);
   bounce.intensity=fill*0.39;
-  indirectStrength.value={morning:1.12,noon:1.31,late:1.03,cloud:0.74}[mode];
-  indirectTint.value.set(mode==='late'?'#ffd0a5':mode==='cloud'?'#dae7f1':'#ffe2c5');
+  const strengths={morning:1.12,noon:1.31,late:1.03,cloud:.74};
+  const colors={morning:'#ffe2c5',noon:'#ffe2c5',late:'#ffd0a5',cloud:'#dae7f1'};
+  indirectStrength.value=mix(strengths[start],strengths[end])*(.08+.92*twilight);
+  indirectTint.value.copy(tint(colors[start],colors[end]));
   renderer.shadowMap.needsUpdate=true;
 }
 
 function setMobilePanel(panel='') {
+  if(mobileUi.matches&&panel!=='controls')document.querySelector('#sun-panel').open=false;
   document.body.dataset.panel=panel;
   for (const button of mobilePanels) {
     button.setAttribute('aria-expanded',String(button.dataset.mobilePanel===panel));
@@ -2122,7 +2208,7 @@ function installControls() {
   },{passive:false});
   window.addEventListener('keydown', event=>{
     if (!/^(Key[WASD]|Arrow(Up|Left|Down|Right))$/.test(event.code) ||
-        /SELECT|BUTTON|SUMMARY/.test(event.target.tagName)) return;
+        /SELECT|BUTTON|SUMMARY|INPUT/.test(event.target.tagName)) return;
     event.preventDefault();
     route=[]; autoStair=null;
     keys.add(event.code);
@@ -2287,6 +2373,8 @@ function start() {
   new ResizeObserver(resize).observe(view);
   resize();
   installControls();
+  installSunControls();
+  const film=filmPipeline();
   document.querySelector('#light').value='morning';
   setLight('morning');
   go(0,rooms[0].length-1);
@@ -2309,8 +2397,10 @@ function start() {
       probeAfter=Infinity;
       if(captureRoom()) previousFrame='';
     }
-    if (frame!==previousFrame || renderer.shadowMap.needsUpdate) {
-      renderer.render(scene,camera);
+    const changed=frame!==previousFrame||renderer.shadowMap.needsUpdate;
+    if(film)film.render(now,changed);
+    else if(changed)renderer.render(scene,camera);
+    if (changed) {
       previousFrame=frame;
       if (!view.dataset.ready) {
         view.dataset.ready='true';

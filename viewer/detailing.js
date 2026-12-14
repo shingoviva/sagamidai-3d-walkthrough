@@ -1,0 +1,143 @@
+// Edge profiles follow the unioned wall faces, so trim never crosses openings.
+function addProfiles(positions,indices,f){
+  const y0=rise*f;
+  const runs=new Map();
+  for(let k=0;k<positions.length;k+=12){
+    const x=positions[k],y=positions[k+1],z=positions[k+2],u=positions[k+6],v=positions[k+7],w=positions[k+8];
+    if(y===v) continue;
+    const alongX=z===w,plane=alongX?z:x;
+    if(plane<=0||plane>=(alongX?(f===2?191:255):146)*unit) continue;
+    // Determine the outward normal with the oriented triangle index.
+    const sign=indices[k/2]===k/3+2?-1:1;
+    for(const crown of [0,1]){
+      const h=y0+(crown?ceiling-.022:.067);
+      if(h<y||h>=v) continue;
+      const key=[alongX?1:0,plane,sign,crown].join('/');
+      if(!runs.has(key))runs.set(key,[]);
+      runs.get(key).push(alongX?[x,u]:[z,w]);
+    }
+  }
+  const group=new THREE.Group();
+  scene.add(group);
+  const wood=finish('paleOak'),cap=finish('rail');
+  for(const [key,parts] of runs){
+    const [alongX,plane,sign,crown]=key.split('/').map(Number);
+    parts.sort((a,b)=>a[0]-b[0]);
+    const merged=[];
+    for(const p of parts){
+      const prev=merged.at(-1);
+      if(prev&&Math.abs(prev[1]-p[0])<1e-5)prev[1]=p[1];else merged.push(p);
+    }
+    for(const [a,b] of merged){
+      if(b-a<.013)continue;
+      const mid=(a+b)/2,th=crown ? .018 : .011,h=crown ? .034 : .070;
+      const t=plane+sign*(th/2-.001);
+      const geo=easedBox(b-a,h,th,.0019);
+      const uv=geo.attributes.uv,pos=geo.attributes.position;
+      for(let i=0;i<uv.count;i++)uv.setXY(i,pos.getY(i)*1.7,(pos.getX(i)+mid)*.64);
+      const m=fitting(group,geo,crown?cap:wood,alongX?mid:t,y0+(crown?ceiling-h/2:h/2),alongX?t:mid);
+      if(!alongX)m.rotation.y=Math.PI/2;
+    }
+  }
+  combineFittings(group);
+  for(const m of group.children)m.castShadow=false;
+}
+
+function detailOpenings(){
+  const fittings=new THREE.Group();
+  scene.add(fittings);
+  const seal=material('#242021'),al=finish('aluminum');
+  function rail(horizontal,u,v,d,y,height,depth,mat){
+    const a=(u+v)*unit/2,l=(v-u)*unit;
+    if(l<=0)return;
+    fitting(fittings,new THREE.BoxGeometry(horizontal?l:depth,height,horizontal?depth:l),mat,
+      horizontal?a:d*unit,y,horizontal?d*unit:a);
+  }
+  for(const [f,windows] of house.windows.entries()) for(const [dir,line,a,b,sill,head,kind] of windows){
+    if(kind==='shoji') continue;
+    const horizontal=dir==='h',sign=line===0?1:-1,mid=(a+b)/2;
+    const y=f*rise+sill,base=f*rise;
+    for(const d of [.46,1.27])rail(horizontal,a+.6,b-.6,line+d*sign,y+.051,.014,.008,al);
+    rail(horizontal,a+.52,b-.52,line+1.48*sign,base+head-.052,.011,.011,seal);
+    if(b-a<14) continue;
+    const sliding=horizontal&&a===27&&(line===255||line===191);
+    const latch=sliding?(f===2?mid+1:mid-1):mid+.45;
+    const h=base+Math.max(sill+.17,Math.min(head-.12,1.04));
+    rail(horizontal,latch-.39,latch+.39,line+sign*1.77,h,.087,.021,mats.frame);
+    rail(horizontal,latch-.19,latch+.19,line+sign*2.15,h-.02,.076,.013,al);
+    // Narrow double track recessed just over the large window openings.
+    if(kind==='clear'&&b-a>35){
+      for(const offset of [2.42,3.18])rail(horizontal,a-.7,b+.7,line+sign*offset,base+head+.066,.013,.015,al);
+      for(const pos of [a+.3,mid,b-.3])rail(horizontal,pos-.23,pos+.23,line+sign*2.39,base+head+.076,.011,.071,al);
+    }
+    // Fine mesh covers a fixed leaf only. Mip filtering prevents a screen-door shimmer.
+    if(kind==='clear'){
+      const start=sliding&&f===2?mid:a,end=sliding&&f===2?b:mid;
+      rail(horizontal,start+.36,end-.36,line-sign*1.32,y+.058,.012,.014,seal);
+      rail(horizontal,start+.36,end-.36,line-sign*1.32,base+head-.064,.012,.014,seal);
+      const length=(end-start-.8)*unit;
+      const screen=new THREE.PlaneGeometry(length,head-sill-.12);
+      const mesh=fitting(fittings,screen,screenMat,horizontal?(start+end)*unit/2:(line-sign*1.32)*unit,
+        base+(sill+head)/2,horizontal?(line-sign*1.32)*unit:(start+end)*unit/2);
+      for(let i=0;i<4;i++)screen.attributes.uv.setXY(i,screen.attributes.uv.getX(i)*length/.12,screen.attributes.uv.getY(i)*(head-sill)/.12);
+      if(!horizontal)mesh.rotation.y=Math.PI/2;
+    }
+  }
+  for(const d of doors)if(d.type==='hinge'){
+    const pivot=d.closed;
+    for(const h of [.23,1.77]){
+      spindle(fittings,al,pivot.x,d.floor*rise+h,pivot.z,.0085,.108);
+      for(const off of [-.035,.035])spindle(fittings,seal,pivot.x,d.floor*rise+h+off,pivot.z,.0088,.003);
+    }
+  }
+  // Stops on hinged passage leaves, placed behind the full-open position.
+  for(const d of doors)if(d.type==='hinge'&&d.passage&&!d.label.includes('玄関')){
+    const angle=d.closedAngle+d.delta;
+    const x=d.closed.x+Math.cos(angle)*d.width*unit*.80;
+    const z=d.closed.z-Math.sin(angle)*d.width*unit*.80;
+    const sign=-Math.sign(d.delta);
+    const cx=x+sign*Math.sin(angle)*.042,cz=z+sign*Math.cos(angle)*.042;
+    spindle(fittings,al,cx,d.floor*rise+.014,cz,.019,.027);
+    spindle(fittings,seal,cx,d.floor*rise+.037,cz,.017,.02);
+  }
+  // Small wall grille and a slotted cover in the upper wash area.
+  for(const [x,z,h] of [[80,60.45,2.18],[74,59.45,2.19+2*rise]]){
+    fitting(fittings,easedBox(.145,.145,.018,.005),controlsCase,x*unit,h,z*unit-.008);
+    for(let i=0;i<7;i++)fitting(fittings,new THREE.BoxGeometry(.099,.005,.004),al,x*unit,h-.039+i*.013,z*unit-.019);
+  }
+  // Low outlets seen on the LDK partition and on the long right wall of the 9J room.
+  for(const [f,x,z,ry] of [[0,73,133.55,0],[0,91,133.55,0],[2,95.46,147,-Math.PI/2],[2,95.46,182,-Math.PI/2]]){
+    const local=(dx,y,depth,w,h,t,mat)=>{
+      const m=fitting(fittings,easedBox(w,h,t,.001),mat,x*unit+dx*Math.cos(ry)+depth*Math.sin(ry),rise*f+y,z*unit-dx*Math.sin(ry)+depth*Math.cos(ry));
+      m.rotation.y=ry;
+    };
+    local(0,.235,.004,.072,.118,.009,controlsCase);
+    for(const h of [.212,.258]){
+      local(0,h,.01,.052,.036,.005,porcelain);
+      for(const x of [-.007,.007]) local(x,h,.013,.002,.009,.002,seal);
+    }
+  }
+  // Balcony laundry supports and the two steel posts outside the entrance.
+  for(const f of [1,2]) for(const x of [.99,4.46]){
+    const z=(f===1?278:255)*unit-.095,y=f*rise;
+    bentTube(fittings,mats.frame,[[x,y,z-.16],[x,y+.9,z-.16],[x,y+1.1,z-.12],[x,y+1.12,z]],.014);
+    fitting(fittings,new THREE.BoxGeometry(.09,.019,.24),mats.frame,x,y+.011,z-.075);
+  }
+  for(const x of [.018,5.57])fitting(fittings,new THREE.BoxGeometry(.082,2.6,.082),mats.frame,x,1.07,10.59);
+  for(let x=.08;x<5.6;x+=.44) fitting(fittings,new THREE.BoxGeometry(.035,.046,.84),mats.frame,x,2.14,10.19);
+  fitting(fittings,new THREE.BoxGeometry(5.66,.135,.082),mats.frame,2.79,2.2,10.59);
+  combineFittings(fittings);
+  for(const m of fittings.children){
+    m.castShadow=m.material!==screenMat;
+    m.raycast=()=>{};
+  }
+}
+function makeScreen(){
+  const c=document.createElement('canvas');c.width=c.height=256;
+  const ctx=c.getContext('2d');
+  ctx.fillStyle='#2c312f';
+  for(let n=0;n<256;n+=4){ctx.fillRect(n,0,1,256);ctx.fillRect(0,n,256,1);}
+  const tex=new THREE.CanvasTexture(c);
+  tex.colorSpace=THREE.SRGBColorSpace;tex.wrapS=tex.wrapT=THREE.RepeatWrapping;
+  return new THREE.MeshBasicMaterial({map:tex,transparent:true,opacity:.13,depthWrite:false,side:THREE.DoubleSide});
+}
