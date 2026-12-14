@@ -399,10 +399,54 @@ function updateGI(sun,power,color,sky){
 const lightAtlas=daylightAtlas();
 const indirectStrength={value:1};
 const indirectTint={value:new THREE.Color('#ffe1be')};
+const boardReflection={
+  boardImage:{value:null},boardMatrix:{value:new THREE.Matrix4()},
+  boardPlane:{value:new THREE.Vector2(-100,0)}
+};
+// Off-scene reflector shared between all wood slabs on the active level.
+// Reproject the last capture while moving, then resolve the exact resting pose.
+function floorCapture(){
+  const plane=new THREE.Reflector(new THREE.PlaneGeometry(1,1),{
+    textureWidth:256,textureHeight:256,clipBias:.0001,multisample:0
+  });
+  plane.rotation.x=-Math.PI/2;
+  const target=plane.getRenderTarget();
+  target.texture.generateMipmaps=true;
+  target.texture.minFilter=THREE.LinearMipmapLinearFilter;
+  const inverse=new THREE.Matrix4();
+  let last=-Infinity,pending=false;
+  return (now,moved,reset)=>{
+    const state=boardReflection.boardPlane.value;
+    const height=floor*rise;
+    if(quality==='light'||camera.position.y<height+.12||pitch>camera.fov*Math.PI/360){
+      state.set(-100,0);return false;
+    }
+    const force=height!==state.x||reset;
+    pending=pending||moved||force;
+    if(!pending||(!force&&moved&&now-last<(compactGPU?70:38)))return false;
+    const size=quality==='high'?(compactGPU?384:640):(compactGPU?256:448);
+    const w=Math.round(size*Math.min(1,camera.aspect)),h=Math.round(size/Math.max(1,camera.aspect));
+    target.setSize(Math.max(64,w),Math.max(64,h));
+    plane.position.y=height;
+    plane.updateMatrixWorld(true);
+    camera.updateMatrixWorld(true);
+    boardReflection.boardImage.value=null;
+    state.set(-100,0);
+    // This pass sees every caster and refreshes dirty shadows once for both views.
+    plane.onBeforeRender(renderer,scene,camera);
+    boardReflection.boardMatrix.value.multiplyMatrices(plane.material.uniforms.textureMatrix.value,inverse.copy(plane.matrixWorld).invert());
+    boardReflection.boardImage.value=target.texture;
+    state.set(height,Math.log2(size/256));
+    pending=false;last=now;
+    return true;
+  };
+}
 function roomShading(mat, baseboard = false) {
   mat.onBeforeCompile=shader=>{
     filterSun(shader);
     if(mat.name==='flooring'){
+      Object.assign(shader.uniforms,boardReflection);
+      shader.fragmentShader='uniform sampler2D boardImage; uniform mat4 boardMatrix; uniform vec2 boardPlane;\n'+shader.fragmentShader;
       shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>',`
         #include <roughnessmap_fragment>
         float strip=floor(vHousePosition.x/0.128);
@@ -416,7 +460,21 @@ function roomShading(mat, baseboard = false) {
       `).replace('#include <opaque_fragment>',`
         // Soft room reflections on the sealed boards, without boosting diffuse sky.
         float edgeView=1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.);
-        outgoingLight+=reflectedLight.indirectSpecular*(.54+.38*edgeView);
+        outgoingLight+=reflectedLight.indirectSpecular*(1.04+.54*edgeView);
+        #if __VERSION__ >= 300
+        if(abs(vHousePosition.y-boardPlane.x)<.005){
+          vec4 projected=boardMatrix*vec4(vHousePosition,1.);
+          vec2 st=projected.xy/max(.001,projected.w);
+          vec2 border=min(st,1.-st);
+          float coverage=smoothstep(.0,.048,min(border.x,border.y));
+          // Keep grain modulation small enough to avoid a rippled surface.
+          vec2 warp=(normal.xy-nonPerturbedNormal.xy)*.012;
+          float lod=boardPlane.y+clamp(1.05+4.*(roughnessFactor-.34)+.18*projected.w,.9,3.1);
+          vec3 room=textureLod(boardImage,clamp(st+warp,.0,1.),lod).rgb;
+          float sheen=(.135+.26*pow(edgeView,3.))*clamp(1.+(.34-roughnessFactor)*1.5,.58,1.18);
+          outgoingLight=mix(outgoingLight,room,coverage*sheen);
+        }
+        #endif
         #include <opaque_fragment>
       `);
     }
@@ -1587,7 +1645,7 @@ detailOpenings();
 const neighborhood=buildNeighborhood();
 
 const monthControl=document.querySelector('#month'),hourControl=document.querySelector('#hour');
-let selectedMode='morning',lightFrame=0;
+let selectedMode='noon',lightFrame=0;
 function selectedDate(){
   const month=Number(monthControl.value);
   if(!month)return new Date();
@@ -2346,6 +2404,8 @@ function configureProbe(){
   captureRoom=now=>{
     if(fadeStart!==-Infinity)return false;
     if(revision===reflectionRevision&&camera.position.distanceToSquared(lastPosition)<1.0) return false;
+    const boardHeight=boardReflection.boardPlane.value.x;
+    boardReflection.boardPlane.value.x=-100;
     const prior=mirrors.map(m=>m.visible);
     for(const m of mirrors) m.visible=false;
     for(const m of reflective) m.envMap=null;
@@ -2364,6 +2424,7 @@ function configureProbe(){
       revision=reflectionRevision;
       lastPosition.copy(camera.position);
     } finally {
+      boardReflection.boardPlane.value.x=boardHeight;
       for(const [i,m] of mirrors.entries()) m.visible=prior[i];
       for(const m of reflective) m.envMap=display?.texture??null;
     }
@@ -2484,8 +2545,8 @@ function start() {
   installSunControls();
   selectSolarFilter(0);
   const film=filmPipeline();
-  document.querySelector('#light').value='morning';
-  setLight('morning');
+  const reflectFloor=film?floorCapture():null;
+  setLight(document.querySelector('#light').value);
   go(0,rooms[0].length-1);
   locationLabel.textContent='玄関ポーチ · 扉をタップ';
   let last=performance.now();
@@ -2512,7 +2573,8 @@ function start() {
       if(captured){lastProbe=now;fadeRoom(now);}
       if(now>=probeAfter)probeAfter=Infinity;
     }
-    const changed=moved||reset||fading||captured;
+    const reflected=reflectFloor?.(now,moved,reset);
+    const changed=moved||reset||fading||captured||reflected;
     if(film)film.render(now,changed,reset);
     else if(changed)renderer.render(scene,camera);
     if (changed) {

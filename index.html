@@ -69,8 +69,8 @@ window.sagamidaiLoading=(()=>{
   };
 })();
 </script>
-<link rel="stylesheet" href="viewer/viewer.css?v=20261214-glass">
-<script defer src="viewer/plan-lock.js?v=20261214-glass"></script>
+<link rel="stylesheet" href="viewer/viewer.css?v=20261214-satin">
+<script defer src="viewer/plan-lock.js?v=20261214-satin"></script>
 </head>
 <body>
 <main id="view" aria-label="住宅の3D内覧" aria-busy="true"></main>
@@ -106,13 +106,13 @@ window.sagamidaiLoading=(()=>{
   </div>
   <div class="selectors">
     <label><span>移動先</span><select id="room" aria-label="移動先"></select></label>
-    <label><span>日当たり</span><select id="light" aria-label="日当たり"><option value="morning" selected>朝 8:30</option><option value="noon">正午</option><option value="late">午後 15:30</option><option value="cloud">曇り</option><option value="custom" hidden>指定時刻</option></select></label>
+    <label><span>日当たり</span><select id="light" aria-label="日当たり"><option value="morning">朝 8:30</option><option value="noon" selected>正午</option><option value="late">午後 15:30</option><option value="cloud">曇り</option><option value="custom" hidden>指定時刻</option></select></label>
   </div>
   <details id="sun-panel">
     <summary>日照と周辺環境 <span id="sun-summary"></span></summary>
     <div>
       <label>季節 <output id="month-label"></output><input id="month" type="range" min="0" max="12" step="1" value="0" aria-label="月、左端は今日"></label>
-      <label>時刻 <output id="hour-label"></output><input id="hour" type="range" min="360" max="1080" step="15" value="510" aria-label="時刻"></label>
+      <label>時刻 <output id="hour-label"></output><input id="hour" type="range" min="360" max="1080" step="15" value="720" aria-label="時刻"></label>
       <label><input type="checkbox" checked id="surroundings"> 周辺の建物・影を表示</label>
       <p>日本時間。隣家の位置と高さは写真からの推定です。月を選ぶと、その月の15日で計算します。</p>
     </div>
@@ -184,7 +184,7 @@ document.querySelector('#unlock').onsubmit=async e=>{
   for(const path of ['three.min.js','reflector.js','finishes.js','pbr-maps.js','neighborhood.js','detailing.js','film.js','daylight.js','optimize.js','viewer.js']){
     const el=document.createElement('script');
     el.async=false;
-    el.src='viewer/'+path+'?v=20261214-glass';
+    el.src='viewer/'+path+'?v=20261214-satin';
     document.head.append(el);
   }
 };
