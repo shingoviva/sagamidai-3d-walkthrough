@@ -70,8 +70,8 @@ window.sagamidaiLoading=(()=>{
   };
 })();
 </script>
-<link rel="stylesheet" href="viewer/viewer.css?v=20261215-stairglass">
-<script defer src="viewer/plan-lock.js?v=20261215-stairglass"></script>
+<link rel="stylesheet" href="viewer/viewer.css?v=20261215-drape">
+<script defer src="viewer/plan-lock.js?v=20261215-drape"></script>
 </head>
 <body>
 <main id="view" aria-label="住宅の3D内覧" aria-busy="true"></main>
@@ -116,14 +116,14 @@ window.sagamidaiLoading=(()=>{
   </div>
   <div class="selectors">
     <label><span>移動先</span><select id="room" aria-label="移動先"></select></label>
-    <label><span>日当たり</span><select id="light" aria-label="日当たり"><option value="morning">朝 8:30</option><option value="noon" selected>正午</option><option value="late">午後 15:30</option><option value="cloud">曇り</option><option value="custom" hidden>指定時刻</option></select></label>
+    <label><span>日当たり</span><select id="light" aria-label="日当たり"><option value="morning">朝 8:30</option><option value="noon" selected>正午</option><option value="late">午後 15:30</option><option value="night">夜 20:00</option><option value="cloud">曇り</option><option value="custom" hidden>指定時刻</option></select></label>
   </div>
   <button id="show-frames" aria-haspopup="dialog">掲載写真の構図で見る</button>
   <details id="sun-panel">
     <summary>日照と周辺環境 <span id="sun-summary"></span></summary>
     <div>
       <label>季節 <output id="month-label"></output><input id="month" type="range" min="0" max="12" step="1" value="0" aria-label="月、左端は今日"></label>
-      <label>時刻 <output id="hour-label"></output><input id="hour" type="range" min="360" max="1080" step="15" value="720" aria-label="時刻"></label>
+      <label>時刻 <output id="hour-label"></output><input id="hour" type="range" min="0" max="1425" step="15" value="720" aria-label="時刻"></label>
       <label><input type="checkbox" checked id="surroundings"> 周辺の建物・影を表示</label>
       <p>日本時間。隣家の位置と高さは写真からの推定です。月を選ぶと、その月の15日で計算します。</p>
     </div>
@@ -133,7 +133,7 @@ window.sagamidaiLoading=(()=>{
     <div id="stairs" class="levels" aria-label="階段で移動"></div>
     <button id="wide-toggle" type="button" aria-pressed="false">横長表示</button>
   </div>
-  <details class="viewer-help"><summary>操作と出典</summary><div><p>床・間取りをタップして移動できます。ドアと下駄箱はタップで開閉します。下駄箱は中の棚をタップしても閉じられます。ドラッグで見回し、ピンチまたはホイールで画角を調整します。「鑑賞」で操作パネルを隠せます。スマホでは下のメニューから間取りや階を選べます。</p><p>掲載写真・図面を参考にした近似モデルです。窓の寸法や仕上げは推定を含みます。日射は相模台3丁目の選択日時（日本時間）の太陽位置と、図面から推定した方位で計算しています。室内の反射光や周辺の建物、植栽、眺望と影は近似表現です。</p><a href="https://www.arthousing.net/bk/52193/" target="_blank" rel="noopener">アートハウジング ↗</a><a href="https://www.rehouse.co.jp/buy/kodate/bkdetail/F80BGB59/" target="_blank" rel="noopener">三井のリハウス掲載写真 ↗</a></div></details>
+  <details class="viewer-help"><summary>操作と出典</summary><div><p>床・間取りをタップして移動できます。窓上のレールやカーテンをタップすると、窓ごとにカーテンを設定できます。ドアと下駄箱はタップで開閉します。下駄箱は中の棚をタップしても閉じられます。ドラッグで見回し、ピンチまたはホイールで画角を調整します。「鑑賞」で操作パネルを隠せます。スマホでは下のメニューから間取りや階を選べます。</p><p>掲載写真・図面を参考にした近似モデルです。窓の寸法や仕上げは推定を含みます。日射は相模台3丁目の選択日時（日本時間）の太陽位置と、図面から推定した方位で計算しています。室内の反射光や周辺の建物、植栽、眺望と影は近似表現です。</p><a href="https://www.arthousing.net/bk/52193/" target="_blank" rel="noopener">アートハウジング ↗</a><a href="https://www.rehouse.co.jp/buy/kodate/bkdetail/F80BGB59/" target="_blank" rel="noopener">三井のリハウス掲載写真 ↗</a></div></details>
 </section>
 <aside id="map-panel" hidden aria-label="間取り図">
   <div class="panel-head"><span>間取り図</span><div class="panel-actions"><a id="plan-link" href="floor-plan.jpg" target="_blank" rel="noopener">原図 ↗</a><button type="button" data-close-sheet aria-label="間取り図を閉じる">閉じる</button></div></div>
@@ -150,13 +150,27 @@ window.sagamidaiLoading=(()=>{
   <span class="controls-hint">ドラッグで見回す <span>·</span> 床を選んで移動</span>
 
 </footer>
+<dialog id="drapes" aria-labelledby="drape-title">
+  <div class="drape-head"><div><small id="drape-room"></small><h2 id="drape-title">カーテン</h2></div><button id="drape-done">完了</button></div>
+  <div id="drape-state" role="group" aria-label="設置と開閉">
+    <button data-drape="off">設置なし</button><button data-drape="open">開ける</button><button data-drape="closed">閉める</button>
+  </div>
+  <p>床までの厚手ドレープ</p>
+  <div id="swatches">
+    <button data-fabric="#d6ccbb">生成り</button><button data-fabric="#8d9584">セージ</button><button data-fabric="#606c79">藍鼠</button>
+  </div>
+  <input type="file" id="drape-file" accept="image/jpeg,image/png,image/webp" hidden>
+  <button id="drape-choose">写真から柄を選ぶ</button>
+  <small role="status" id="drape-note">画像は端末内で処理し、このページを閉じると消えます。</small>
+</dialog>
 <dialog id="entry" aria-labelledby="entry-title">
-<form id="unlock">
+<form id="unlock" method="post" autocomplete="on">
+<input type="text" name="username" autocomplete="username" value="相模台3丁目" hidden>
 <svg width="46" height="44" viewBox="0 0 46 44" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 40V16L23 3l20 13v24H3Zm11 0V20l15-5v25m0-20h5v20M24 29v3"/></svg>
 <h1 id="entry-title">相模台3丁目</h1>
 <p>3D内覧</p>
 <label for="pass">パスワード</label>
-<input id="pass" type="password" required autocomplete="current-password" autocapitalize="none" spellcheck="false">
+<input id="pass" name="password" type="password" required autocomplete="current-password" autocapitalize="none" spellcheck="false">
 <button>内覧を始める</button>
 <div id="feedback" role="status"></div>
 </form>
@@ -188,14 +202,20 @@ document.querySelector('#unlock').onsubmit=async e=>{
     input.select();
     return;
   }
-  input.value='';
+  // Only offer a verified credential to the browser's own password manager.
+  if(window.PasswordCredential && navigator.credentials?.store){
+    try{
+      const credential=new PasswordCredential(e.target);
+      navigator.credentials.store(credential).catch(()=>{});
+    }catch{}
+  }
   entry.close();
   entry.remove();
   window.sagamidaiLoading.begin();
-  for(const path of ['three.min.js','reflector.js','finishes.js','pbr-maps.js','neighborhood.js','detailing.js','film.js','daylight.js','optimize.js','entry.js','wetroom.js','sink.js','framing.js','viewer.js']){
+  for(const path of ['three.min.js','reflector.js','finishes.js','pbr-maps.js','neighborhood.js','detailing.js','film.js','daylight.js','optimize.js','entry.js','wetroom.js','sink.js','framing.js','curtains.js','viewer.js']){
     const el=document.createElement('script');
     el.async=false;
-    el.src='viewer/'+path+'?v=20261215-stairglass';
+    el.src='viewer/'+path+'?v=20261215-drape';
     document.head.append(el);
   }
 };

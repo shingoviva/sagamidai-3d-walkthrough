@@ -328,9 +328,11 @@ function wallHandrail(base,start,end){
     m.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),v.normalize());
   };
   const onRail=z=>new THREE.Vector3(railX,elevation(z),z*unit);
-  rod(onRail(low),onRail(high),.0195,stairTrim);
+  const lower=finish('stair',{color:'#ad8764'}),joint=end+20;
+  rod(onRail(low),onRail(joint),.018,lower);
+  rod(onRail(joint),onRail(high),.018,stairTrim);
   for(const z of [low,high]){
-    fitting(fittings,new THREE.SphereGeometry(.0196,14,10),stairTrim,...onRail(z).toArray());
+    fitting(fittings,new THREE.SphereGeometry(.0181,14,10),z===low?lower:stairTrim,...onRail(z).toArray());
   }
   // First bracket below the glazing, middle and last above the sill opening.
   for(const z of [start-2.2,end+20,end+3.3]){

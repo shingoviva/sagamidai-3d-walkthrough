@@ -7,6 +7,7 @@ const neighbors=[
   [5.1,20.5,11.4,28,5.42,0xe4c9b5],[12.8,19,20,26,5.9,0xd3cfbf],
   [-17,1,-11,10,6,0xd2c5ac],[15.7,1,22,12,5.55,0xc5b7a7]
 ];
+const nightWindows=[];
 let showNeighbors=true;
 function blockedSky(x,y,z,dx,dy,dz){
   const ix=1/(dx||1e-7),iz=1/(dz||1e-7);
@@ -106,7 +107,7 @@ function buildNeighborhood(){
     }
     function windowAt(cx,cz,cy,span,side,sign){
       function detail(col,offset,up,out,width,height,depth){
-        block(col,cx+(side?out*sign:offset),cy+up,cz+(side?offset:out*sign),
+        put(col===glass&&(n+Math.round(cx+cz+cy*3))%3===0?'lit':'box',col,cx+(side?out*sign:offset),cy+up,cz+(side?offset:out*sign),
           side?depth:width,height,side?width:depth);
       }
       detail(dark,0,0,.018,span+.1,1.23,.055);
@@ -191,9 +192,12 @@ function buildNeighborhood(){
   triangle.moveTo(-.5,0);triangle.lineTo(0,1);triangle.lineTo(.5,0);triangle.closePath();
   const gable=new THREE.ExtrudeGeometry(triangle,{depth:1,bevelEnabled:false});
   gable.translate(0,0,-.5);
-  const geo={gable,siding:new THREE.BoxGeometry(),roof:new THREE.BoxGeometry(),box:new THREE.BoxGeometry(),pipe:new THREE.CylinderGeometry(1,1,1,12),crown:new THREE.IcosahedronGeometry(1,1),leaf:new THREE.OctahedronGeometry(1)};
+  const geo={lit:new THREE.BoxGeometry(),gable,siding:new THREE.BoxGeometry(),roof:new THREE.BoxGeometry(),box:new THREE.BoxGeometry(),pipe:new THREE.CylinderGeometry(1,1,1,12),crown:new THREE.IcosahedronGeometry(1,1),leaf:new THREE.OctahedronGeometry(1)};
   for(const [name,items] of batches){
     const surface=new THREE.MeshStandardMaterial({roughness:.84,envMapIntensity:.33});
+    if(name==='lit'){
+      surface.emissive.set('#ffd6a1');surface.emissiveIntensity=0;nightWindows.push(surface);
+    }
     if(name==='roof'||name==='siding'){
       const roof=name==='roof',maps=roof?surfaces.stone:surfaces.wall;
       surface.customProgramCacheKey=()=>name;

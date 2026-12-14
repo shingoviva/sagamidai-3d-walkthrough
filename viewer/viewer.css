@@ -217,3 +217,18 @@ header {gap:clamp(10px,3vw,26px)}
   #frames select {width:100%}
   #frames [data-return] {grid-column:1/-1;background:transparent;color:white}
 }
+
+*,*::before,*::after {-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#pass {-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
+#drapes {width:min(350px,93vw);border:0;border-radius:22px;background:#f7f5ee;color:var(--ink);padding:20px;box-shadow:0 18px 75px #0a211e42}
+#drapes::backdrop {background:#12201d4d}
+.drape-head,#drape-state,#swatches{display:flex;align-items:center;gap:7px}
+.drape-head {justify-content:space-between;margin-bottom:18px}
+#drapes h2 {margin:3px 0 0;font:600 23px serif}
+#drapes small,#drapes p {font-size:12px;color:var(--muted);line-height:1.6}
+#drapes p {margin:18px 0 6px}
+#drapes button {min-height:44px;font-size:14px;flex:1;padding:7px 4px}
+#drapes #drape-done {flex:none;border:0;background:transparent;color:var(--accent);font-weight:650;padding:8px}
+#swatches button::before {display:block;content:"";width:27px;height:27px;background:var(--tone);border-radius:50%;margin:0 auto 5px;border:1px solid #fff8}
+#drape-choose {width:100%;margin:12px 0 8px}
+#drapes #drape-note {display:block}

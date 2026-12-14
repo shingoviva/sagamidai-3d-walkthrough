@@ -56,7 +56,7 @@ function skyEnvironment(){
   const texture=new THREE.DataTexture(data,w,h,THREE.RGBAFormat,THREE.HalfFloatType);
   texture.mapping=THREE.EquirectangularReflectionMapping;
   texture.minFilter=texture.magFilter=THREE.LinearFilter;
-  const c=new THREE.Color(),ground=new THREE.Color('#aa9e8d');
+  const c=new THREE.Color(),ground=new THREE.Color('#aa9e8d').multiplyScalar(1-.94*nightAmount.value);
   const half=THREE.DataUtils.toHalfFloat;
   for(let y=0;y<h;y++){
     const el=Math.PI*((y+.5)/h-.5),alt=Math.sin(el);

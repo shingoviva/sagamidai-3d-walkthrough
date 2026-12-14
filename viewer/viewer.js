@@ -124,7 +124,8 @@ function finish(name,options={}){
           #include <begin_vertex>
           glassCoord=vec2(position.x+position.z,position.y);
         `);
-        shader.fragmentShader='varying vec2 glassCoord;\n'+shader.fragmentShader;
+        shader.uniforms.nightGlass=nightAmount;
+        shader.fragmentShader='varying vec2 glassCoord; uniform float nightGlass;\n'+shader.fragmentShader;
       }
       shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
         float grazing=pow(1.0-clamp(abs(dot(normal,normalize(vViewPosition))),0.,1.),5.);
@@ -174,6 +175,7 @@ function finish(name,options={}){
             diffuseColor.a=mix(.79,.97,max(grazing,.69*shade));
           `:''}
           ${wired?`
+            outgoingLight*=mix(vec3(1.),vec3(.22,.28,.39),nightGlass);
             // Embedded diagonal wires with pixel-footprint coverage.
             vec2 q=vec2(glassCoord.x+glassCoord.y,glassCoord.x-glassCoord.y)/.067;
             vec2 pixel=max(fwidth(q),vec2(.0005));
@@ -214,14 +216,17 @@ function grain(color, variation, weave = false) {
 
 // Plan-space irradiance atlas. Integrate samples across the actual glazing,
 // rejecting rays intercepted by a partition. G/B encode wall proximity by axis.
-function daylightAtlas(){
+function daylightAtlas(onlyFloor=-1){
   const w=151,h=262,pixels=new Uint8Array(w*h*3*4);
   house.walls.forEach((walls,f)=>{
+    if(onlyFloor>=0&&onlyFloor!==f)return;
     const lights=[];
     for(const [dir,line,a,b,sill,head,kind] of house.windows[f]){
       const count=Math.ceil((b-a)/6);
       const skyFraction=windowSky(dir==='h',line,(a+b)/2,f*rise+(sill+head)/2);
-      const flux=(head-sill)*(b-a)*unit*(kind==='clear'?1:0.56)*skyFraction/count;
+      const rail=curtainRails.find(r=>r.f===f&&r.dir===dir&&r.line===line&&r.a===a);
+      const transmission=rail?.state==='closed' ? .085 : rail?.state==='open' ? .8 : 1;
+      const flux=transmission*(head-sill)*(b-a)*unit*(kind==='clear'?1:0.56)*skyFraction/count;
       for(let i=0;i<count;i++){
         const u=a+(i+0.5)*(b-a)/count,v=line===0?1:line-1;
         lights.push(dir==='h'?[u,v,flux,true]:[v,u,flux,false]);
@@ -352,6 +357,16 @@ function buildTransport(f){
     const win=house.windows[f].find(([dir,l,a,b,s,e])=>dir===(horizontal?'h':'v')&&l===line&&t>a&&t<b&&h>s&&h<e);
     solid[index(x,y,z)]=win?(win[6]==='clear'?3:4):1;
   }
+  const blind=new Map();
+  for(const rail of curtainRails)if(rail.f===f){
+    const horizontal=rail.dir==='h';
+    for(let i=0;i<(horizontal?giW:giD);i++){
+      const u=i*(horizontal?sx:sz)/unit;
+      if(u<rail.a||u>rail.b)continue;
+      const key=horizontal?index(i,0,rail.line?depth:0):index(rail.line?giW-1:0,0,i);
+      blind.set(key,rail);
+    }
+  }
   const air=[],links=[],points=[];
   // Cache unobstructed and neighborhood-occluded fractions separately so
   // lighting controls can reuse one set of visibility rays.
@@ -380,6 +395,7 @@ function buildTransport(f){
         }
         if(solid[j]<3)return 0;
         if(showNeighbors&&blockedSky(x*sx,f*rise+(y+.5)*sy,z*sz,dx*sx,dy*sy,dz*sz))return 0;
+        if(blind.get(j%giLayer)?.state==='closed')return .025;
         return solid[j]===3?1:.18;
       }
       last=j;
@@ -458,7 +474,7 @@ function buildTransport(f){
       const cosine=p.nx*sun.x+p.ny*sun.y+p.nz*sun.z;
       const diffuse=visibility[p.i]*(1+p.ny*.62)*(baked ? .12 : 1);
       const energy=cosine<=0?0:cosine*power*ray(p.x,p.y,p.z,0.115*sun.x/sx,0.115*sun.y/sy,0.115*sun.z/sz,true);
-      for(let c=0;c<3;c++) source[3*p.i+c]+=p.albedo[c]*(energy*tint[c]+diffuse*sky[c]+p.lamp*bulb[c]);
+      for(let c=0;c<3;c++) source[3*p.i+c]+=p.albedo[c]*(energy*tint[c]+diffuse*sky[c]+p.lamp*bulb[c]*(1+nightAmount.value*1.8));
     }
     for(let bounce=0;bounce<(quality==='light'?2:3);bounce++){
       scatter.fill(0);
@@ -481,7 +497,7 @@ function buildTransport(f){
     if(baked)for(const i of air){
       for(let c=0;c<3;c++)sum[3*i+c]+=baked[3*(f*giSize+i)+c]*sky[c]*2.12;
     }
-    for(const i of air)for(let c=0;c<3;c++)sum[3*i+c]+=localLight[i]*bulb[c]*1.52;
+    for(const i of air)for(let c=0;c<3;c++)sum[3*i+c]+=localLight[i]*bulb[c]*(1.52+nightAmount.value*2.2);
     for(let pass=0;pass<3;pass++){
       for(let k=0;k<air.length;k++){
         const idx=air[k]*3;
@@ -550,6 +566,7 @@ function refreshContacts(){
   dirtyContacts=0;
   lightAtlas.needsUpdate=true;
 }
+const nightAmount={value:0};
 const indirectStrength={value:1};
 const indirectTint={value:new THREE.Color('#ffe1be')};
 const boardReflection={
@@ -1011,6 +1028,8 @@ mats.exterior.onBeforeCompile=shader=>{
     diffuseColor.rgb*=1.-.30*seam;
   `);
 };
+const balconyCap=finish('sash',{color:'#403b37',roughness:.26,clearcoat:.25});
+balconyCap.userData.bevel=.012;
 const balconyGlass=finish('obscure',{opacity:.97,roughness:.66,color:'#e5e6e2'});
 balconyGlass.userData.diffuser=true;
 for (let f=0;f<3;f++) {
@@ -1044,7 +1063,9 @@ for (let f=0;f<3;f++) {
       wallSpan(dir,fixed,a,b,base,base+0.105,mats.outside,2.6);
       wallSpan(dir,fixed,a,b,base+0.10,base+0.138,mats.frame,1.55);
       wallSpan(dir,fixed,a,b,base+0.887,base+0.922,mats.frame,1.55);
-      wallSpan(dir,fixed,a,b,base+1.041,base+1.093,mats.frame,2.06);
+      wallSpan(dir,fixed,a,b,base+1.039,base+1.056,mats.frame,1.54);
+      wallSpan(dir,fixed,a,b,base+1.055,base+1.092,balconyCap,2.12);
+      wallSpan(dir,fixed,a,b,base+.919,base+.932,balconyCap,1.72);
       for(let i=0;i<count;i++){
         const u=a+i*spacing,v=u+spacing;
         wallSpan(dir,fixed,u+0.35,v-0.35,base+0.13,base+0.9,balconyGlass,.18).castShadow=false;
@@ -1136,18 +1157,23 @@ for (let f=0;f<flights.length;f++) {
   const high=[stepSurface(end+8)+0.87,end+8];
   if (f===0) {
     // Match the hall face at x=119.5 and carry the plinth to the first riser.
-    stairSide(119.5,122.10,[[end,base],[start,base],[start,base+.11],[end,base+2.655]],mats.wall);
+    const edge=start-10.25;
+    const railY=z=>THREE.MathUtils.lerp(low[0],high[0],(low[1]-z)/(low[1]-high[1]));
+    const baseY=z=>base+THREE.MathUtils.lerp(.15,2.61,(start-.6-z)/(start-.6-end-1));
+    stairSide(119.5,122.1,[[end,base],[start,base],[start,railY(start)-.02],
+      [edge,railY(edge)-.02],[edge,baseY(edge)],[end,baseY(end)]],mats.wall);
     stairSide(122,145.4,[[start-1,base+0.023],[end,base+2.62],
                          [end,base+2.44],[start-1,base]],mats.ceiling);
-    stairBeam(121.1,[base+0.15,start-0.6],[base+2.61,end+1],0.088,0.076,stairTrim);
-    stairBeam(121.05,low,high,0.074,0.064,stairTrim);
-    // Full-height oak newel at the foot of the first flight.
-    box(119.56,start-2,122.03,start+.36,base,base+.897,stairTrim);
-    box(119.46,start-2.1,122.13,start+.46,base+.897,base+.915,stairTrim);
-    box(119.49,start-2.07,122.1,start+.43,base+.007,base+.063,stairTrim);
-    for (let z=start-4;z>=end+10;z-=4.1) {
-      const postTop=THREE.MathUtils.lerp(low[0],high[0],(low[1]-z)/(low[1]-high[1]));
-      box(120.55,z-0.37,121.55,z+0.37,stepSurface(z)+0.034,postTop,stairTrim);
+    stairBeam(120.85,[baseY(edge),edge],[base+2.61,end+1],.102,.066,stairTrim);
+    stairBeam(120.85,[railY(start-.34),start-.34],high,.101,.061,stairTrim);
+    // The photo shows a short solid white return below the start of the
+    // narrow balusters. Continue the inclined cap over its leading edge.
+    const endOak=finish('paleOak');
+    box(119.38,start-.98,122.13,start+.28,base,base+.846,endOak);
+
+    for(let n=0;n<12;n++){
+      const z=edge-.25-n*2.72;
+      box(120.52,z-.29,121.18,z+.29,baseY(z),railY(z),stairTrim);
     }
 
   } else {
@@ -1167,9 +1193,9 @@ for (let f=0;f<flights.length;f++) {
     const railTop=z=>stepSurface(z)+0.86;
     stairBeam(121.65,[stepSurface(a),a],[stepSurface(b),b],0.061,0.07,stairTrim);
     stairBeam(121.65,[railTop(a),a],[railTop(b),b],0.062,0.057,stairTrim);
-    for(let i=0;i<=10;i++){
-      const z=a+(b-a)*i/10;
-      box(121.22,z-0.41,122.08,z+0.41,stepSurface(z),railTop(z),stairTrim);
+    for(let i=0;i<=13;i++){
+      const z=a+(b-a)*i/13;
+      box(121.28,z-0.29,122.02,z+0.29,stepSurface(z),railTop(z),stairTrim);
     }
   }
   wallHandrail(base,start,end);
@@ -1991,8 +2017,7 @@ function installSunControls(){
   document.querySelector('#surroundings').onchange=event=>{
     showNeighbors=neighborhood.visible=event.target.checked;
     for(const lamp of indoorLights)lamp.shadow.needsUpdate=true;
-    const replacement=daylightAtlas();
-    staticContacts.set(replacement.image.data);dirtyContacts=7;lightAtlas.image.data.set(replacement.image.data);lightAtlas.needsUpdate=true;replacement.dispose();
+    refreshCurtainLight(-1);
     schedule();
   };
 }
@@ -2041,6 +2066,7 @@ skyDome.renderOrder=-10;
 skyDome.raycast=()=>{};
 scene.add(skyDome);
 const skyPalette={
+  night:['#101c39','#374665',0],
   morning:['#7aa4cd','#f6e1c9',0.39],
   noon:['#76a8d4','#dbe7eb',0.15],
   late:['#91aacc','#e7d3b3',0.29],
@@ -2048,6 +2074,7 @@ const skyPalette={
 };
 
 const lightStates = {
+  night: [20,'#ffc586',0,'#8ba4d5',.43,.13],
   morning: [8.5,'#ffd198',5.25,'#b7d5ff',0.88,0.26],
   noon: [12,'#fff1da',4.0,'#d4e5f6',1.14,0.35],
   late: [15.5,'#ffc586',3.55,'#bfd1eb',0.86,0.29],
@@ -2070,6 +2097,13 @@ function setLight(mode) {
   const sunColor=tint(lightStates[start][1],lightStates[end][1]),sunPower=level(2);
   const skyColor=tint(lightStates[start][3],lightStates[end][3]),skyPower=level(4),fill=level(5);
   const twilight=THREE.MathUtils.smoothstep(sun.y,-.10,.14);
+  const dark=1-THREE.MathUtils.smoothstep(sun.y,-.16,.025);
+  const nightSky=new THREE.Color('#8ba4d5');
+  skyColor.lerp(nightSky,dark);
+  const skyLevel=THREE.MathUtils.lerp(skyPower,.43,dark);
+  nightAmount.value=dark;
+  ceilingLight.emissiveIntensity=1.45+dark*3;
+  for(const m of nightWindows)m.emissiveIntensity=dark*.72;
   daylight.position.copy(daylight.target.position).addScaledVector(sun,30);
   daylight.color.copy(sunColor);
   daylight.intensity=sunPower*THREE.MathUtils.smoothstep(sun.y,0,0.22);
@@ -2077,20 +2111,21 @@ function setLight(mode) {
   const skyTop=tint(skyPalette[start][0],skyPalette[end][0]);
   const skyHorizon=tint(skyPalette[start][1],skyPalette[end][1]);
   const haze=mix(skyPalette[start][2],skyPalette[end][2]);
-  skyUniforms.zenith.value.set(skyTop).multiplyScalar(.09+.91*twilight);
-  skyUniforms.horizon.value.set(skyHorizon).multiplyScalar(.14+.86*twilight);
+  skyUniforms.zenith.value.copy(skyTop).multiplyScalar(.09+.91*twilight).lerp(new THREE.Color(skyPalette.night[0]),dark);
+  skyUniforms.horizon.value.copy(skyHorizon).multiplyScalar(.14+.86*twilight).lerp(new THREE.Color(skyPalette.night[1]),dark);
   scene.fog.color.copy(skyUniforms.horizon.value);
   skyUniforms.glow.value.set(sunColor);
-  skyUniforms.glowWeight.value=haze;
+  skyUniforms.glowWeight.value=haze*(1-dark);
   skyUniforms.sunVector.value.copy(daylight.position).sub(daylight.target.position).normalize();
   refreshSky();
   ambient.color.set(skyColor);
-  ambient.intensity=skyPower*.64*(.25+.75*twilight);
-  bounce.intensity=fill*0.39;
-  const strengths={morning:1.12,noon:1.31,late:1.03,cloud:.74};
-  const colors={morning:'#ffe2c5',noon:'#ffe2c5',late:'#ffd0a5',cloud:'#dae7f1'};
+  ambient.intensity=skyLevel*.64*(.25+.75*twilight);
+  bounce.intensity=THREE.MathUtils.lerp(fill,.13,dark)*.39;
+  const strengths={night:.65,morning:1.12,noon:1.31,late:1.03,cloud:.74};
+  const colors={night:'#ffdbb9',morning:'#ffe2c5',noon:'#ffe2c5',late:'#ffd0a5',cloud:'#dae7f1'};
   indirectStrength.value=mix(strengths[start],strengths[end])*(.08+.92*twilight);
   indirectTint.value.copy(tint(colors[start],colors[end]));
+  indirectTint.value.lerp(new THREE.Color(colors.night),dark);
   renderer.shadowMap.needsUpdate=true;
 }
 
@@ -2258,6 +2293,9 @@ function move(dt) {
   }
   if (nx===x && nz===z) return;
   const y=elevation(nx,nz);
+  if(floor>0&&Math.abs(nz-(floor===1?255:191))<8){
+    for(const d of doors)if(d.sash&&d.floor===floor&&d.amount>.9&&nx>=d.start&&nx<=d.end)clearCurtain(d);
+  }
   recordPassage(x,z,nx,nz);
   camera.position.set(nx*unit,eye+y,nz*unit);
   if (Math.abs(y-upper*rise)<0.075) markFloor(upper);
@@ -2425,7 +2463,9 @@ function waitForRouteDoor(next) {
   let crossing=null;
   let nearest=Infinity;
   for (const door of doors) {
-    if (!door.passage||door.floor!==floor||door.amount>=0.99) continue;
+    if (!door.passage||door.floor!==floor) continue;
+    if(door.sash&&Math.abs(z-door.fixed)<21&&doorFraction(door,x,z,next)!==null)clearCurtain(door);
+    if(door.amount>=0.99)continue;
     const fraction=doorFraction(door,x,z,next);
     if(fraction===null) continue;
     const distance=length*fraction;
@@ -2489,6 +2529,7 @@ function tapSurface(event) {
     1-(event.clientY-bounds.top)/bounds.height*2),camera);
   const hit=picker.intersectObjects(scene.children,true).find(({object})=>object.visible &&
     (object.userData.door || (object.material!==mats.pane && object.material!==mats.frost && object.material!==mats.shoji)));
+  if (curtainTap(hit))return;
   if (!hit) return;
   const {targetFloor,flight,door}=hit.object.userData;
   if (door && door.floor===floor && hit.distance<3.65) {
@@ -2503,6 +2544,7 @@ function tapSurface(event) {
     const length=door.dir==='h'?camera.position.x/unit:camera.position.z/unit;
     if (closing && door.passage && Math.abs(cross-door.fixed)<7 && length>door.start-3 && length<door.end+3) return;
     if(door.closer){door.closer.delay=null;door.closer.closing=false;}
+    if(door.sash&&!closing)clearCurtain(door);
     door.target=closing?0:1;
     if (door.partner) door.partner.target=door.target;
     const arrival=door.enter;
@@ -2636,7 +2678,7 @@ function installControls() {
   });
   document.querySelector('#mobile-view').addEventListener('click',()=>showViewOnly(true));
   window.addEventListener('keydown',event=>{
-    if (framed||event.key!=='Escape') return;
+    if (framed||curtainDialog.open||event.key!=='Escape') return;
     if (document.body.classList.contains('view-only')) showViewOnly(false);
     else dismissMobilePanel();
   });
@@ -2690,7 +2732,7 @@ function installControls() {
     setFov(camera.fov+THREE.MathUtils.clamp(event.deltaY,-100,100)*0.045);
   },{passive:false});
   window.addEventListener('keydown', event=>{
-    if (framed||!/^(Key[WASD]|Arrow(Up|Left|Down|Right))$/.test(event.code) ||
+    if (framed||curtainDialog.open||!/^(Key[WASD]|Arrow(Up|Left|Down|Right))$/.test(event.code) ||
         /SELECT|BUTTON|SUMMARY|INPUT/.test(event.target.tagName)) return;
     event.preventDefault();
     route=[]; autoStair=null;
@@ -2940,6 +2982,7 @@ function start() {
   });
   new ResizeObserver(resize).observe(view);
   resize();
+  setupCurtains();
   installFrames(resize);
   installControls();
   installSunControls();
@@ -2953,7 +2996,7 @@ function start() {
   let previousFrame="",probeAfter=0,lastProbe=-Infinity;
   renderer.setAnimationLoop(now=>{
     const dt=Math.min((now-last)/1000,0.04);
-    if(!framed){
+    if(!framed&&!curtainDialog.open){
       lookStep(dt);
       if (route.length||autoStair) followRoute(dt); else move(dt);
       if (!mapPanel.hidden) drawMap();
