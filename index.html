@@ -69,8 +69,8 @@ window.sagamidaiLoading=(()=>{
   };
 })();
 </script>
-<link rel="stylesheet" href="viewer/viewer.css?v=20261214-lens">
-<script defer src="viewer/plan-lock.js?v=20261214-lens"></script>
+<link rel="stylesheet" href="viewer/viewer.css?v=20261214-eye136">
+<script defer src="viewer/plan-lock.js?v=20261214-eye136"></script>
 </head>
 <body>
 <main id="view" aria-label="住宅の3D内覧" aria-busy="true"></main>
@@ -174,7 +174,7 @@ document.querySelector('#unlock').onsubmit=async e=>{
   for(const path of ['three.min.js','reflector.js','viewer.js']){
     const el=document.createElement('script');
     el.async=false;
-    el.src='viewer/'+path+'?v=20261214-lens';
+    el.src='viewer/'+path+'?v=20261214-eye136';
     document.head.append(el);
   }
 };
