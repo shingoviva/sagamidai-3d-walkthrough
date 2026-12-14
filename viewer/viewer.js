@@ -4,7 +4,7 @@ const view = document.querySelector('#view');
 const unit = 0.03832;
 const rise = 2.7;
 const ceiling = 2.43;
-const eye = 1.52;
+const eye = 1.46;
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#b9cdd9');
 scene.fog = new THREE.Fog('#dbe7eb', 10, 25);
@@ -1809,7 +1809,7 @@ function start() {
     const deg=THREE.MathUtils.radToDeg;
     const zoom=Math.tan(rad(camera.fov)/2)/Math.tan(rad(baseFov)/2);
     camera.aspect=width/height;
-    baseFov=THREE.MathUtils.clamp(deg(2*Math.atan(Math.tan(rad(82)/2)/camera.aspect)),38,80);
+    baseFov=THREE.MathUtils.clamp(deg(2*Math.atan(Math.tan(rad(87)/2)/camera.aspect)),38,85);
     setFov(deg(2*Math.atan(Math.tan(rad(baseFov)/2)*zoom)));
     renderer.setSize(width,height,false);
     renderer.shadowMap.needsUpdate=true;
