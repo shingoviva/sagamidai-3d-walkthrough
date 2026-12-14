@@ -271,13 +271,17 @@ function fixtureContacts(){
   shade(73.09,.8488,5.96,.098,.086,'y');
   shade(4.9,.969,56.6,.121,.121,'y');
   shade(5.03,1.343,56.52,.115,.115,'y');
+  shade(51,.906,128,.118,.102,'y');
+  shade(29.7,.9005,118.8,.184,.168,'y');
+  shade(55.2,.906,128,.105,.093,'y');
+  for(const x of [35.35,39.62])for(const z of [114.13,127.1])shade(x,.906,z,.033,.032,'y');
   combineFittings(marks);
   for(const m of marks.children){m.castShadow=m.receiveShadow=false;m.raycast=()=>{};}
 }
 
 // A few unbranded dispensers like those visible in the listing. Dimensions
 // are constrained by the narrow ledge behind the bowl and each shelf top.
-function bathAccessories(){
+function washAccessories(){
   const group=new THREE.Group();scene.add(group);
   const milk=finish('resin',{color:'#e1e2da',roughness:.29});
   const teal=finish('resin',{color:'#298281',roughness:.21,clearcoat:.44});
@@ -293,6 +297,7 @@ function bathAccessories(){
     m.rotation.y=angle;
     spindle(group,cap,x*unit+.032*Math.cos(angle),y+h+.025,z*unit-.032*Math.sin(angle),.0035,.008);
   }
+  bottle(55.2,.9055,128,.026,.106,milk,1.14);
   bottle(73.09,.848,5.96,.027,.111,teal,2.93);
   bottle(4.9,.9685,56.6,.031,.116,milk,.41);
   bottle(5.03,1.3425,56.52,.026,.086,milk,-.38);

@@ -1099,8 +1099,6 @@ box(3.4,64,68.6,77,0,0.038,mats.trim);
 box(1,112,65,132,0.038,0.66,cabinetStone);
 for(const [a,b,c,d] of [[1,112,34,132],[58,112,65,132],[34,112,58,114],[34,129,58,132]])
   box(a,b,c,d,0.66,0.86,cabinetStone);
-for(const [a,b,c,d] of [[0.75,111.4,34,130.15],[58,111.4,66.5,130.15],[34,111.4,58,114],[34,129,58,130.15]])
-  box(a,b,c,d,0.86,0.9,worktop);
 box(25,130.8,68,133.2,0.012,1.095,mats.wall);
 box(24.75,130.2,68.3,134.22,1.095,1.138,treadFinish);
 collisions[0].push([1,111.4,66.5,132],[25,130.8,68,133.2],[3,63,69,79]);
@@ -1154,14 +1152,7 @@ const closetBack=material('#ece7dd');
 const porcelain=finish('ceramic');
 const metal=finish('chrome');
 metal.userData.bevel=0.003;
-const steelSink=finish('stainless',{side:THREE.DoubleSide});
-basin([[33.4,113.4,58.6,129.6,0.5,0.903],[34.4,114.5,57.6,126.7,1.7,0.908],
-       [35,115,57,126,2,0.88],[35.6,115.7,56.4,125.4,2.3,0.735],
-       [36.4,116.5,55.6,124.6,2,0.716]],steelSink);
-oval(50,121,0.718,0.067,0.004,0.067,mats.frame);
-oval(50,121,0.722,0.052,0.004,0.052,metal);
-pipe([[51,0.9,128],[51,1.06,128],[51,1.18,127],[51,1.2,123],[51,1.15,122]],0.015,metal);
-pipe([[51,1.01,128],[52,1.01,128],[53,1.09,128]],0.011,metal);
+kitchenSink();
 // Recessed grill, paired push controls, vent slots and bent pan supports.
 const rangeParts=new THREE.Group();
 scene.add(rangeParts);
@@ -1693,7 +1684,7 @@ for (let x=29;x<38;x+=1.05) box(x,43,x+0.48,50,2.395,2.403,mats.frame,false);
 collisions[0].push([2,1,44,30]);
 
 washStand();
-bathAccessories();
+washAccessories();
 fixtureContacts();
 {
   const f=1,x=98,z=3,width=17,y=rise,front=doorWood;
