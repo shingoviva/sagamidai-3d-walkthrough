@@ -83,7 +83,7 @@ function buildNeighborhood(){
   }
   for(const [n,[a,b,c,d,h,color]] of neighbors.entries()){
     const w=c-a,l=d-b,x=(a+c)/2,z=(b+d)/2;
-    block(color,x,(h-.27)/2,z,w,h+.27,l);
+    put('siding',color,x,(h-.27)/2,z,w,h+.27,l);
     block(0xa29d94,x,-.025,z,w+.06,.42,l+.06);
     block(edge,x,h-.10,z,w+.52,.19,l+.52);
     const roof=roofColors[n%6],slope=n===0 ? .035 : .24+(n%4)*.052;
@@ -95,11 +95,8 @@ function buildNeighborhood(){
       for(let j=0;j<7;j++)block(dark,ax-.48+j*.15,h+2.56,z-.9,.013,.013,.62-j*.055);
     }
     for(const s of [-1,1]){
-      block(roof,x+s*(w+.74)/4,h+(w+.74)*Math.tan(slope)/4,z,(w+.78)/2/Math.cos(slope),.134,l+.78,0,0,-s*slope);
-      for(let k=1;k<11;k++){
-        const u=(w+.74)*k/22;
-        block(roof,x+s*u,h+.079+((w+.74)/2-u)*Math.tan(slope),z,.032,.018,l+.77,0,0,-s*slope);
-      }
+      put('roof',roof,x+s*(w+.74)/4,h+(w+.74)*Math.tan(slope)/4,z,(w+.78)/2/Math.cos(slope),.134,l+.78,0,0,-s*slope);
+      block(roof,x+s*(w+.8)/2,h-.064,z,.085,.089,l+.8);
     }
     block(roof,x,h+(w+.74)*Math.tan(slope)/2+.04,z,.21,.14,l+.94);
     for(const s of [-1,1]){
@@ -173,9 +170,33 @@ function buildNeighborhood(){
   triangle.moveTo(-.5,0);triangle.lineTo(0,1);triangle.lineTo(.5,0);triangle.closePath();
   const gable=new THREE.ExtrudeGeometry(triangle,{depth:1,bevelEnabled:false});
   gable.translate(0,0,-.5);
-  const geo={gable,box:new THREE.BoxGeometry(),pipe:new THREE.CylinderGeometry(1,1,1,12),crown:new THREE.IcosahedronGeometry(1,1),leaf:new THREE.OctahedronGeometry(1)};
+  const geo={gable,siding:new THREE.BoxGeometry(),roof:new THREE.BoxGeometry(),box:new THREE.BoxGeometry(),pipe:new THREE.CylinderGeometry(1,1,1,12),crown:new THREE.IcosahedronGeometry(1,1),leaf:new THREE.OctahedronGeometry(1)};
   for(const [name,items] of batches){
     const surface=new THREE.MeshStandardMaterial({roughness:.84,envMapIntensity:.33});
+    if(name==='roof'||name==='siding'){
+      const roof=name==='roof',maps=roof?surfaces.stone:surfaces.wall;
+      surface.customProgramCacheKey=()=>name;
+      surface.onBeforeCompile=shader=>{
+        shader.uniforms.siteColor={value:maps.color};
+        shader.uniforms.siteRough={value:maps.rough};
+        shader.vertexShader='varying vec2 siteUV;\n'+shader.vertexShader.replace('#include <project_vertex>',`
+          vec3 localMetres=position*vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz));
+          siteUV=${roof?'localMetres.zx':'vec2(abs(normal.x)>.5?localMetres.z:localMetres.x,localMetres.y)'};
+          #include <project_vertex>
+        `);
+        shader.fragmentShader='varying vec2 siteUV; uniform sampler2D siteColor,siteRough;\n'+shader.fragmentShader.replace('#include <color_fragment>',`
+          #include <color_fragment>
+          vec2 uvM=siteUV*.78;
+          float course=siteUV.y*${roof?'3.6':'6.'};
+          float fw=max(.001,fwidth(course));
+          float seam=(1.-smoothstep(.012,.027+fw*.5,abs(fract(course)-.5)))*min(1.,.05/fw);
+          diffuseColor.rgb*=mix(vec3(1.),texture2D(siteColor,uvM).rgb/.687,.32)*(1.-seam*.31);
+        `).replace('#include <roughnessmap_fragment>',`
+          #include <roughnessmap_fragment>
+          roughnessFactor=clamp(${roof?'.52':'.81'}+.35*(texture2D(siteRough,uvM).g-.75)+.12*seam,.3,1.);
+        `);
+      };
+    }
     if(name==='box'||name==='gable'){
       // World-space siding and aggregate, independent of the instance scale.
       surface.onBeforeCompile=shader=>{

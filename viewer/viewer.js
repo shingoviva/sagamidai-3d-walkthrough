@@ -226,7 +226,7 @@ function solarVector(hour, now=new Date()){
 
 // Coarse diffuse GI. The three stacked volumes share one bilinear texture.
 // Cache first-hit links between empty cells and facing surfaces. For each sun
-// position, transport incident energy from the illuminated surfaces twice.
+// position, transport incident energy from the illuminated surfaces up to three times.
 const giVolumes=[[],[],[]];
 const giW=31,giD=53,giH=12,giLayer=giW*giD,giSize=giLayer*giH;
 const giBytes=new Uint8Array(giSize*3*4);
@@ -263,12 +263,17 @@ function buildTransport(f){
     solid[index(x,y,z)]=win?(win[6]==='clear'?3:4):1;
   }
   const air=[],links=[],points=[];
+  // Cache unobstructed and neighborhood-occluded fractions separately so
+  // lighting controls can reuse one set of visibility rays.
+  const skylight=[new Float32Array(giSize),new Float32Array(giSize)];
+  let skySample=0,streetSample=0;
   for(let y=0;y<giH;y++)for(let z=1;z<depth;z++)for(let x=1;x<giW-1;x++){
     const i=index(x,y,z);
     if(!solid[i]) {air.push(i);points.push(x,y,z);}
   }
   // Trace in plan space to the air cell adjoining the first solid face.
   function ray(x,y,z,dx,dy,dz,sun){
+    skySample=streetSample=0;
     let last=index(x,y,z);
     for(let n=0;n<120;n++){
       x+=dx;y+=dy;z+=dz;
@@ -276,7 +281,13 @@ function buildTransport(f){
       if(b<0||b>=giH) return sun?0:last;
       const j=index(a,b,c);
       if(solid[j]){
-        if(!sun)return last;
+        if(!sun){
+          if(solid[j]>=3&&dy>0){
+            skySample=(solid[j]===3?1:.54)*Math.min(1,dy*sy/.115+.25);
+            streetSample=skySample*(blockedSky(x*sx,f*rise+(y+.5)*sy,z*sz,dx*sx,dy*sy,dz*sz) ? .19 : 1);
+          }
+          return last;
+        }
         if(solid[j]<3)return 0;
         if(showNeighbors&&blockedSky(x*sx,f*rise+(y+.5)*sy,z*sz,dx*sx,dy*sy,dz*sz))return 0;
         return solid[j]===3?1:.18;
@@ -297,7 +308,11 @@ function buildTransport(f){
   const faces=[];
   for(let k=0;k<air.length;k++){
     const i=air[k],x=points[3*k],y=points[3*k+1],z=points[3*k+2];
-    for(const [dx,dy,dz] of dirs) links.push(ray(x,y,z,dx,dy,dz,false));
+    for(const [dx,dy,dz] of dirs){
+      links.push(ray(x,y,z,dx,dy,dz,false));
+      skylight[0][i]+=skySample/dirs.length;
+      skylight[1][i]+=streetSample/dirs.length;
+    }
     // Alpha is a validity weight. Solid cells have no lighting sample.
     giBytes[4*(f*giSize+i)+3]=255;
     for(const [offset,nx,ny,nz] of [[-1,1,0,0],[1,-1,0,0],[-giW,0,0,1],[giW,0,0,-1],[-giLayer,0,1,0],[giLayer,0,-1,0]]){
@@ -320,15 +335,16 @@ function buildTransport(f){
   }
   const source=new Float32Array(giSize*3),scatter=new Float32Array(source.length),sum=new Float32Array(source.length);
   const hits=Uint16Array.from(links);
-  return (sun,power,tint)=>{
+  return (sun,power,tint,sky)=>{
+    const visibility=skylight[Number(showNeighbors)];
     source.fill(0);sum.fill(0);
     for(const p of faces){
       const cosine=p.nx*sun.x+p.ny*sun.y+p.nz*sun.z;
-      if(cosine<=0) continue;
-      const energy=cosine*power*ray(p.x,p.y,p.z,0.115*sun.x/sx,0.115*sun.y/sy,0.115*sun.z/sz,true);
-      for(let c=0;c<3;c++) source[3*p.i+c]+=energy*p.albedo[c]*tint[c];
+      const diffuse=visibility[p.i]*(1+p.ny*.62);
+      const energy=cosine<=0?0:cosine*power*ray(p.x,p.y,p.z,0.115*sun.x/sx,0.115*sun.y/sy,0.115*sun.z/sz,true);
+      for(let c=0;c<3;c++) source[3*p.i+c]+=p.albedo[c]*(energy*tint[c]+diffuse*sky[c]);
     }
-    for(let bounce=0;bounce<2;bounce++){
+    for(let bounce=0;bounce<(quality==='light'?2:3);bounce++){
       scatter.fill(0);
       for(let k=0;k<air.length;k++){
         const dst=air[k]*3;
@@ -362,9 +378,9 @@ function buildTransport(f){
   };
 }
 let transport;
-function updateGI(sun,power,color){
+function updateGI(sun,power,color,sky){
   transport??=[0,1,2].map(buildTransport);
-  for(const solve of transport) solve(sun,power,color.toArray());
+  for(const solve of transport) solve(sun,power,color.toArray(),sky.toArray());
   giTexture.needsUpdate=true;
 }
 
@@ -373,6 +389,15 @@ const indirectStrength={value:1};
 const indirectTint={value:new THREE.Color('#ffe1be')};
 function roomShading(mat, baseboard = false) {
   mat.onBeforeCompile=shader=>{
+    filterSun(shader);
+    if(mat.name==='flooring'){
+      shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>',`
+        #include <roughnessmap_fragment>
+        float strip=floor(vHousePosition.x/0.128);
+        float variation=fract(sin(101.37*strip+3.7)*327.37);
+        roughnessFactor=clamp(roughnessFactor+(variation-.5)*.055,.22,.64);
+      `);
+    }
     shader.uniforms.surfaceContrast={value:finishes[mat.name]?.contrast??1};
     shader.fragmentShader='uniform float surfaceContrast;\n'+shader.fragmentShader.replace('#include <map_fragment>',`
       vec3 untinted=diffuseColor.rgb*0.687;
@@ -436,19 +461,22 @@ if(h<0.01 && level==0.0){
   ao*=1.0-0.63*exp(-dist*0.52)-0.19*exp(-dist*0.14);
 }
 float sky=sampleLight.r;
-float daylightGain=houseBounce*sky;
+// Orient the diffuse sky term toward brighter window regions.
+vec2 offset=worldN.xz*4.;
+float facing=texture2D(atlas,(lookup+offset)/vec2(151.,786.)).r;
+float daylightGain=houseBounce*max(0.,sky+clamp((facing-sky)*1.35,-.12,.14));
 vec3 indirect=mix(houseTint,vec3(0.93,0.97,1.0),smoothstep(0.0,1.8,h));
 vec3 giBounce=sampleGI(vHousePosition,worldN,level);
 // Feed irradiance to the material BRDF. The sun, metal reflections and
 // clearcoat keep their own directional response, independent of ambient AO.
 irradiance*=0.53+sky*0.54;
-irradiance+=PI*(indirect*(0.018+daylightGain*0.43)+houseTint*0.047*exp(-h*1.25)+giBounce*0.77);
+irradiance+=PI*(indirect*(0.018+daylightGain*0.39)+houseTint*0.047*exp(-h*1.25)+giBounce*0.73);
 #include <lights_fragment_end>
 reflectedLight.indirectDiffuse*=ao;
 reflectedLight.indirectSpecular*=mix(ao,1.0,0.42);
 `);
   };
-  mat.customProgramCacheKey=()=>baseboard?'house-plaster':'house-bounce';
+  mat.customProgramCacheKey=()=>baseboard?'house-plaster':mat.name==='flooring'?'house-floor':'house-bounce';
 }
 
 const weave=grain([128,128,128],32,true);
@@ -1346,8 +1374,12 @@ pipe([[3.3,1.93,35.5],[4.4,1.975,35.5],[5.8,1.91,35.5]],0.019,metal);
 pipe([[5.0,0.76,36.5],[6.1,0.39,38.6],[8.2,0.43,37.7],[6.0,1.86,35.5]],0.009,metal);
 pipe([[11,0.62,5.8],[11,0.7,5.8],[13,0.7,5.8],[13.6,0.64,5.8]],0.013,metal);
 pipe([[16,0.88,3.6],[16,0.96,3.2],[27,0.96,3.2],[27,0.88,3.6]],0.014,metal);
-box(9.5,47.7,15.5,53.1,0.006,0.016,bathWhite);
-for (let x=10;x<=15;x+=0.8) box(x,48.5,x+0.28,52.3,0.017,0.019,metal,false);
+// Flexible seals at the tub apron and panel joints.
+box(2.19,30,2.39,60.4,.014,.027,bathWhite,false);
+box(3.8,29.76,42.4,30.02,.102,.114,bathWhite,false);
+box(9.45,47.65,15.55,53.15,.006,.014,mats.frame,false);
+box(9.62,47.82,15.38,52.98,.014,.016,bathWhite,false);
+for (let x=10;x<=14.9;x+=0.8) box(x,48.5,x+0.28,52.3,0.016,0.019,metal,false);
 box(8,37,21,43,2.39,2.429,ceilingLight);
 // Local fittings in the photographed service rooms. Intensities are estimates
 // in scene exposure units, with inverse-square falloff and bounded throw.
@@ -1647,7 +1679,7 @@ function setLight(mode) {
   daylight.position.copy(daylight.target.position).addScaledVector(sun,30);
   daylight.color.copy(sunColor);
   daylight.intensity=sunPower*THREE.MathUtils.smoothstep(sun.y,0,0.22);
-  updateGI(sun,daylight.intensity,daylight.color);
+  updateGI(sun,daylight.intensity,daylight.color,skyColor.clone().multiplyScalar(1.45*skyPower*twilight));
   const skyTop=tint(skyPalette[start][0],skyPalette[end][0]);
   const skyHorizon=tint(skyPalette[start][1],skyPalette[end][1]);
   const haze=mix(skyPalette[start][2],skyPalette[end][2]);
@@ -1657,6 +1689,7 @@ function setLight(mode) {
   skyUniforms.glow.value.set(sunColor);
   skyUniforms.glowWeight.value=haze;
   skyUniforms.sunVector.value.copy(daylight.position).sub(daylight.target.position).normalize();
+  refreshSky();
   ambient.color.set(skyColor);
   ambient.intensity=skyPower*.64*(.25+.75*twilight);
   bounce.intensity=fill*0.39;
@@ -2316,6 +2349,18 @@ function configureProbe(){
   };
 }
 
+let skyTimer;
+function refreshSky(){
+  if(!renderer.capabilities.isWebGL2||!renderer.extensions.has('EXT_color_buffer_float')) return;
+  const apply=()=>{
+    const old=scene.environment;
+    scene.environment=skyEnvironment();
+    old?.dispose();
+    if(old){reflectionRevision++;renderer.shadowMap.needsUpdate=true;}
+  };
+  clearTimeout(skyTimer);
+  if(!scene.environment)apply();else skyTimer=setTimeout(apply,140);
+}
 function daylightReflections() {
   const sky=document.createElement('canvas');
   sky.width=256;
@@ -2363,7 +2408,7 @@ function start() {
   renderer=new THREE.WebGLRenderer({antialias:true});
 
   renderer.outputColorSpace=THREE.SRGBColorSpace;
-  scene.environment=daylightReflections();
+  if(!renderer.capabilities.isWebGL2||!renderer.extensions.has('EXT_color_buffer_float')) scene.environment=daylightReflections();
   optimizeHouse();
   configureProbe();
   if (!renderer.extensions.has('EXT_color_buffer_float') &&
@@ -2409,12 +2454,13 @@ function start() {
   qualityInput.addEventListener('change',()=>{
     quality=qualityInput.value;
     try{localStorage.setItem('tour-quality',quality);}catch{}
-    resize();qualityInput.blur();
+    selectSolarFilter(0);setLight(selectedMode);resize();qualityInput.blur();
   });
   new ResizeObserver(resize).observe(view);
   resize();
   installControls();
   installSunControls();
+  selectSolarFilter(0);
   const film=filmPipeline();
   document.querySelector('#light').value='morning';
   setLight('morning');

@@ -124,6 +124,7 @@ function filmPipeline(){
         bloom.setSize(Math.max(1,w>>2),Math.max(1,h>>2));
         pixel.value.set(1/w,1/h);count=phase=0;
       }
+      selectSolarFilter(phase%preset.samples);
       const jitter=pattern[phase%preset.samples],proj=camera.projectionMatrix,save=proj.clone();
       proj.elements[8]+=jitter[0]*2/w;proj.elements[9]+=jitter[1]*2/h;
       camera.projectionMatrixInverse.copy(proj).invert();

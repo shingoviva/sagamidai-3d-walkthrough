@@ -65,6 +65,10 @@ function detailOpenings(){
     const y=f*rise+sill,base=f*rise;
     for(const d of [.46,1.27])rail(horizontal,a+.6,b-.6,line+d*sign,y+.051,.014,.008,al);
     rail(horizontal,a+.52,b-.52,line+1.48*sign,base+head-.052,.011,.011,seal);
+    // Recessed jamb seals and the outer sill return.
+    for(const u of [a+.53,b-.53])
+      rail(horizontal,u-.10,u+.10,line+1.48*sign,(y+base+head)/2,head-sill-.11,.012,seal);
+    if(sill>.15)rail(horizontal,a+.28,b-.28,line-1.64*sign,y+.012,.024,.021,al);
     if(b-a<14) continue;
     const sliding=horizontal&&a===27&&(line===255||line===191);
     const latch=sliding?(f===2?mid+1:mid-1):mid+.45;
