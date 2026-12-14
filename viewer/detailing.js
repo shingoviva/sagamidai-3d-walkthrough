@@ -71,10 +71,52 @@ function detailOpenings(){
     if(sill>.15)rail(horizontal,a+.28,b-.28,line-1.64*sign,y+.012,.024,.021,al);
     if(b-a<14) continue;
     const sliding=horizontal&&((f===1&&line===255)||(f===2&&a===27&&line===191));
-    const latch=sliding?mid:mid+.16;
+    // The latch is mounted on the inner meeting stile. Keep its spindle
+    // out of the track used by the outside sliding sash.
+    const latch=sliding?mid:mid+.16*sign;
     const h=base+Math.max(sill+.17,Math.min(head-.12,1.04));
-    rail(horizontal,latch-.39,latch+.39,line+sign*1.02,h,.087,.018,mats.frame);
-    rail(horizontal,latch-.19,latch+.19,line+sign*1.37,h-.02,.076,.013,al);
+    const axis=horizontal?'z':'x';
+    const pin=(u,v,depth,radius,length,mat)=>{
+      const d=line*unit+sign*depth;
+      const m=fitting(fittings,new THREE.CylinderGeometry(radius,radius,length,radius<.005?6:12),
+        mat,horizontal?u*unit:d,v,horizontal?d:u*unit);
+      if(axis==='z')m.rotation.x=Math.PI/2;else m.rotation.z=Math.PI/2;
+      return m;
+    };
+    const handed=sliding&&f===2?-1:1;
+    const back=(horizontal&&line===0&&f===0&&a===5)?mats.white:mats.frame;
+    rail(horizontal,latch-.302,latch+.302,line+sign*1.01,h,.096,.010,back);
+    for(const dy of [-.036,.036])pin(latch,h+dy,.044,.003,.002,al);
+    pin(latch,h,.049,.013,.012,seal);
+    pin(latch,h,.057,.010,.006,al);
+    const firstMoving=fittings.children.length;
+    const offset=latch+.28*handed;
+    rail(horizontal,Math.min(latch,offset)-.14,Math.max(latch,offset)+.14,
+      line+sign*.061/unit,h,.015,.009,back);
+    const handle=easedBox(horizontal ? .013:.010,.065,horizontal ? .010:.013,.003);
+    const d=line*unit+sign*.064;
+    fitting(fittings,handle,back,horizontal?offset*unit:d,h-.026,horizontal?d:offset*unit);
+    pin(offset,h-.052,.069,.0035,.0018,al);
+    if(sliding){
+      const sash=doors.find(d=>d.sash&&d.floor===f&&d.fixed===line&&Math.abs((f===2?d.end:d.start)-mid)<.001);
+      const pivot=sash.catchArm=new THREE.Group();
+      pivot.position.set(mid*unit,h,line*unit+sign*.058);
+      for(const m of fittings.children.slice(firstMoving)){
+        m.position.sub(pivot.position);pivot.add(m);
+      }
+      combineFittings(pivot,sash);
+      for(const m of pivot.children)m.castShadow=false;
+      scene.add(pivot);
+      positionDoor(sash);
+    }
+    // Thin glazing beads and compressible seals at the inner edges.
+    const left=sliding&&f===2?mid:a,right=sliding&&f===1?mid:b;
+    const low=y+(sliding ? .044:.039),high=base+head-(sliding ? .045:.036);
+    const first=left+(left===a ? .72:.31),last=right-(right===b ? .72:.31);
+    for(const u of [first,last])
+      rail(horizontal,u-.075,u+.075,line+sign*.185,(low+high)/2,high-low,.009,seal);
+    for(const v of [low+.002,high-.002])
+      rail(horizontal,first,last,line+sign*.18,v,.005,.008,seal);
     // Narrow double track recessed just over the large window openings.
     if(kind==='clear'&&b-a>35){
       for(const offset of [2.42,3.18])rail(horizontal,a-.7,b+.7,line+sign*offset,base+head+.066,.013,.015,al);

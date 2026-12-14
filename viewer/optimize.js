@@ -129,7 +129,7 @@ function visibilityFilter(){
     return false;
   }
   scene.updateMatrixWorld(true);
-  const candidates=[],moving=new Set(doors.map(d=>d.leaf));
+  const candidates=[],moving=new Set(doors.flatMap(d=>d.catchArm?[d.leaf,d.catchArm]:[d.leaf]));
   for(const obj of scene.children){
     if(moving.has(obj)||obj===skyDome)continue;
     obj.traverse(m=>{

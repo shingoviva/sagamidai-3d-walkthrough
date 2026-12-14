@@ -1349,7 +1349,7 @@ function doorHardware(door,finish,level){
     fitting(group,easedBox(.095,.017,.009,.003),bathAluminum,w*.52,.967,.018);
   }else if(type==='slide'){
     for(const side of [-1,1]){
-      const x=finish==='sash'?w-.021:w-.054;
+      const x=finish==='sash'?(door.floor===2 ? .014:w-.014):w-.054;
       const z=finish==='sash' ? .017 : .020;
       fitting(group,easedBox(.028,.132,.005,.001),metal,x,.954,z*side);
       fitting(group,easedBox(.018,.111,.003,.0007),mats.frame,x,.954,(z+.003)*side);
@@ -1382,8 +1382,11 @@ function doorway(f, dir, fixed, start, end, options) {
   const isHorizontal=dir==='h';
   const sign=pivot==='end'?-1:1;
   const clearance=finish==='entrance'?0.18:0.65;
-  const anchor=(sign===1?start:end)+sign*clearance;
-  const span=end-start-2*clearance;
+  // Center both meeting stiles on the same line on separate tracks.
+  // Use the actual clear opening for travel, not the full panel width.
+  const balcony=finish==='sash';
+  const anchor=balcony?start+(side<0?-.29:.66):(sign===1?start:end)+sign*clearance;
+  const span=balcony?end-start-.37:end-start-2*clearance;
   const width=type==='fold'?span*0.5:span;
   const closedAngle=isHorizontal ? (sign===1?0:Math.PI) : (sign===1?-Math.PI/2:Math.PI/2);
   const openAngle=isHorizontal ? -side*Math.PI/2 : (side===1?0:Math.PI);
@@ -1392,7 +1395,7 @@ function doorway(f, dir, fixed, start, end, options) {
   const open=closed.clone();
   if (type==='slide') {
     const trackOffset=options.trackOffset??(finish==='sash' ? .5 : 2.55);
-    open.x+=(isHorizontal?side*span:trackOffset)*unit;
+    open.x+=(isHorizontal?side*(balcony?span-.58:span):trackOffset)*unit;
     open.z+=(isHorizontal?trackOffset:side*span)*unit;
     closed.x+=(isHorizontal?0:trackOffset)*unit;
     closed.z+=(isHorizontal?trackOffset:0)*unit;
@@ -1419,7 +1422,12 @@ function doorway(f, dir, fixed, start, end, options) {
   if (finish==='sash') {
     const bars=f===2?[0,width/2-.29,width-.58]:[0,width-.58];
     part(.29,width-.29,sill+.044,head-.045,mats.pane,paneThickness);
-    for(const x of bars)part(x,x+.58,sill+.031,head-.032,mats.frame,.82);
+    for(const x of bars){
+      part(x,x+.58,sill+.031,head-.032,mats.frame,.82);
+      for(const edge of [x,x+.58]){
+        if(edge>.01&&edge<width-.01)part(edge-.085,edge+.085,sill+.044,head-.045,mats.frame,.32);
+      }
+    }
     for(const h of [sill+.031,head-.045])part(.58,width-.58,h,h+.013,mats.frame,.8);
     part(.58,width-.58,.73,.758,mats.frame,.78);
   } else if (finish==='bath') bathPanel(leaf);
@@ -1492,7 +1500,10 @@ function doorway(f, dir, fixed, start, end, options) {
 function positionDoor(door) {
   dirtyContacts|=1<<door.floor;
   if(door.affectedLights)for(const lamp of door.affectedLights)lamp.shadow.needsUpdate=true;
-  door.leaf.position.copy(door.closed).lerp(door.open,door.amount);
+  if(door.catchArm)door.catchArm.rotation.z=(door.floor===2?1:-1)*Math.PI*.5*
+    THREE.MathUtils.smoothstep(door.amount,0,.24);
+  const slide=door.sash?THREE.MathUtils.smoothstep(door.amount,.24,1):door.amount;
+  door.leaf.position.copy(door.closed).lerp(door.open,slide);
   door.leaf.rotation.y=door.closedAngle+door.delta*(door.shoe||door.label.includes('玄関')?THREE.MathUtils.smoothstep(door.amount,0,1):door.amount);
   if (door.panel) door.panel.rotation.y=-door.delta*door.amount*1.91;
 }
@@ -1682,6 +1693,8 @@ for (let x=29;x<38;x+=1.05) box(x,43,x+0.48,50,2.395,2.403,mats.frame,false);
 collisions[0].push([2,1,44,30]);
 
 washStand();
+bathAccessories();
+fixtureContacts();
 {
   const f=1,x=98,z=3,width=17,y=rise,front=doorWood;
   const center=x+width/2;
@@ -2686,7 +2699,7 @@ function advanceDoors(dt) {
   let animated=false;
   for (const door of doors) if (door.amount!==door.target) {
     const difference=door.target-door.amount;
-    door.amount+=Math.sign(difference)*Math.min(Math.abs(difference),dt*(door.shoe?1.75:door.label.includes('玄関')?1.45:2.9));
+    door.amount+=Math.sign(difference)*Math.min(Math.abs(difference),dt*(door.sash?2.52:door.shoe?1.75:door.label.includes('玄関')?1.45:2.9));
     positionDoor(door);
     animated=true;
   }
