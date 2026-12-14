@@ -63,18 +63,18 @@ function detailOpenings(){
     if(kind==='shoji') continue;
     const horizontal=dir==='h',sign=line===0?1:-1,mid=(a+b)/2;
     const y=f*rise+sill,base=f*rise;
-    for(const d of [.46,1.27])rail(horizontal,a+.6,b-.6,line+d*sign,y+.051,.014,.008,al);
-    rail(horizontal,a+.52,b-.52,line+1.48*sign,base+head-.052,.011,.011,seal);
+    for(const d of [-.5,.5])rail(horizontal,a+.72,b-.72,line+d*sign,y+.041,.011,.006,al);
+    rail(horizontal,a+.52,b-.52,line+1.06*sign,base+head-.036,.008,.009,seal);
     // Recessed jamb seals and the outer sill return.
-    for(const u of [a+.53,b-.53])
-      rail(horizontal,u-.10,u+.10,line+1.48*sign,(y+base+head)/2,head-sill-.11,.012,seal);
+    for(const u of [a+.68,b-.68])
+      rail(horizontal,u-.10,u+.10,line+1.15*sign,(y+base+head)/2,head-sill-.075,.009,seal);
     if(sill>.15)rail(horizontal,a+.28,b-.28,line-1.64*sign,y+.012,.024,.021,al);
     if(b-a<14) continue;
     const sliding=horizontal&&((f===1&&line===255)||(f===2&&a===27&&line===191));
-    const latch=sliding?(f===2?mid+1:mid-1):mid+.45;
+    const latch=sliding?mid:mid+.16;
     const h=base+Math.max(sill+.17,Math.min(head-.12,1.04));
-    rail(horizontal,latch-.39,latch+.39,line+sign*1.77,h,.087,.021,mats.frame);
-    rail(horizontal,latch-.19,latch+.19,line+sign*2.15,h-.02,.076,.013,al);
+    rail(horizontal,latch-.39,latch+.39,line+sign*1.02,h,.087,.018,mats.frame);
+    rail(horizontal,latch-.19,latch+.19,line+sign*1.37,h-.02,.076,.013,al);
     // Narrow double track recessed just over the large window openings.
     if(kind==='clear'&&b-a>35){
       for(const offset of [2.42,3.18])rail(horizontal,a-.7,b+.7,line+sign*offset,base+head+.066,.013,.015,al);

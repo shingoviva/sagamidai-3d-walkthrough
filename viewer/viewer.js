@@ -53,7 +53,7 @@ let pinching = false;
 
 const rooms = [
   [['玄関',24,239,-0.52],['リビング・ダイニング',94,161,3.02],['キッチン',67,94,2.34],
-   ['洗面脱衣室',70,42,0],['浴室',31,47,0.61],['階段下',133,145,0],['トイレ',109,30,0],['玄関ポーチ',26,340,0]],
+   ['洗面脱衣室',70,42,0],['浴室',31,47,1.06],['階段下',133,145,0],['トイレ',109,30,0],['玄関ポーチ',26,340,0]],
   [['洋室 約6.8帖',40,174,2.88],['和室 約7帖',46,70,0.9],['ホール',109,72,1.84],
    ['洋室 約5.3帖',112,223,2.5],['階段下',133,147,0],['バルコニー',56,267,3.14],['トイレ',132,29,0]],
   [['洋室 約9帖',58,112,2.98],['洋室 約6.5帖',68,42,0.78],['ホール',108,112,0],
@@ -112,8 +112,16 @@ function finish(name,options={}){
   if(!f.opacity) roomShading(mat,name==='wallpaper');
   else if(f.ior){
     const clear=name==='glazing';
-    mat.customProgramCacheKey=()=>clear?'clear-sheet':'diffusing-sheet';
+    mat.customProgramCacheKey=()=>clear?'clear-sheet-v2':mat.userData.wired?'wired-frost':mat.userData.diffuser?'satin-pane':'diffusing-sheet';
     mat.onBeforeCompile=shader=>{
+      const wired=mat.userData.wired,etched=wired||mat.userData.diffuser;
+      if(etched){
+        shader.vertexShader='varying vec2 glassCoord;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
+          #include <begin_vertex>
+          glassCoord=vec2(position.x+position.z,position.y);
+        `);
+        shader.fragmentShader='varying vec2 glassCoord;\n'+shader.fragmentShader;
+      }
       shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
         float grazing=pow(1.0-clamp(abs(dot(normal,normalize(vViewPosition))),0.,1.),5.);
         ${clear?`
@@ -130,8 +138,33 @@ function finish(name,options={}){
           vec3 reflection=reflectedLight.indirectSpecular*(2./(1.+front))
                          +reflectedLight.directSpecular;
           float correction=front/(.04258+.95742*grazing);
-          outgoingLight=(reflection*correction+.009*reflectedLight.indirectDiffuse)/coverage;
+          // Slight absorption in the longer optical path near grazing views.
+          coverage=clamp(coverage+.009*(1.-mu),0.,1.);
+          outgoingLight=(reflection*correction+vec3(.006,.012,.011)*reflectedLight.indirectDiffuse)/coverage;
           diffuseColor.a=coverage;
+        `:etched?`
+          // Filter transmitted radiance with the existing environment mip chain.
+          // No second refraction pass, including on mobile.
+          vec3 scatter=vec3(.56,.64,.70);
+          #if defined(USE_ENVMAP) && defined(ENVMAP_TYPE_CUBE_UV)
+            vec3 thru=inverseTransformDirection(-normalize(vViewPosition),viewMatrix);
+            scatter=textureCubeUV(envMap,thru,.56).rgb;
+          #endif
+          vec2 grainCell=floor(glassCoord*730.);
+          float seed=fract(52.982*fract(dot(grainCell,vec2(.06711,.00584))));
+          float grainFade=1.-smoothstep(.001,.004,length(fwidth(glassCoord)));
+          outgoingLight=(.65*outgoingLight+.45*min(scatter,vec3(1.45))+
+             vec3(.064,.084,.112))*(1.+(seed-.5)*.12*grainFade);
+          diffuseColor.a=mix(diffuseColor.a,.99,grazing);
+          ${wired?`
+            // Embedded diagonal wires with pixel-footprint coverage.
+            vec2 q=vec2(glassCoord.x+glassCoord.y,glassCoord.x-glassCoord.y)/.067;
+            vec2 pixel=max(fwidth(q),vec2(.0005));
+            vec2 line=(1.-smoothstep(vec2(.0),.014+pixel*.68,abs(fract(q+.5)-.5)))*min(vec2(1.),.022/pixel);
+            float mesh=max(line.x,line.y)*(1.-smoothstep(.32,.78,max(pixel.x,pixel.y)));
+            outgoingLight=mix(outgoingLight,vec3(.065,.071,.076),mesh*.87);
+            diffuseColor.a=mix(diffuseColor.a,1.,mesh);
+          `:''}
         `:`diffuseColor.a=mix(diffuseColor.a,1.,grazing);`}
         #include <opaque_fragment>
       `);
@@ -654,6 +687,11 @@ const mats = {
   pane:finish('glazing'),frost:finish('obscure'),
   shoji:finish('screen',{opacity:.985,emissive:'#c7b99f',emissiveIntensity:.57,bumpMap:weave,bumpScale:.0006})
 };
+mats.frost.userData.wired=true;
+mats.frost.opacity=.985;
+const satinGlass=finish('obscure',{opacity:.83,roughness:.48});
+satinGlass.userData.diffuser=true;
+const paneThickness=.006/unit;
 // The wall union is closed. Only its far side should supply shadow depth.
 mats.wall.shadowSide=THREE.BackSide;
 
@@ -756,7 +794,7 @@ function shojiFrame(dir,line,a,b,low,high){
 }
 function glazing(f,dir,fixed,a,b,sill,head,kind) {
   const base = f*rise;
-  const pane = wallSpan(dir,fixed,a,b,base+sill,base+head,mats[kind === 'clear' ? 'pane' : kind],0.28);
+  const pane = wallSpan(dir,fixed,a,b,base+sill,base+head,mats[kind === 'clear' ? 'pane' : kind],kind==='shoji' ? .28 : paneThickness);
   if (pane) pane.castShadow = false;
   if(kind==='shoji'){
     pane.castShadow=true;
@@ -765,8 +803,8 @@ function glazing(f,dir,fixed,a,b,sill,head,kind) {
   }
   const bathWindow=f===0&&dir==='h'&&fixed===0&&a===5;
   const mat = bathWindow ? mats.white : mats.frame;
-  wallSpan(dir,fixed,a-0.22,b+0.22,base+sill-0.018,base+sill+0.048,mat,4.1);
-  wallSpan(dir,fixed,a-0.22,b+0.22,base+head-0.05,base+head+0.018,mat,4.1);
+  wallSpan(dir,fixed,a-.16,b+.16,base+sill-.012,base+sill+.039,mat,2.55);
+  wallSpan(dir,fixed,a-.16,b+.16,base+head-.036,base+head+.012,mat,2.55);
   // Recessed inner stop and projecting sill.
   const inward=fixed===0?1:-1;
   const edge=fixed+inward*1.78;
@@ -774,13 +812,17 @@ function glazing(f,dir,fixed,a,b,sill,head,kind) {
   if(sill>0.15) wallSpan(dir,edge,a-0.8,b+0.8,base+sill-0.032,base+sill+0.001,lining,1.72);
   for(const t of [a,b]) wallSpan(dir,edge,t-0.37,t+0.37,base+sill,base+head,lining,0.65);
   wallSpan(dir,edge,a-0.37,b+0.37,base+head,base+head+0.024,lining,0.65);
-  const balconyBank=f===2&&dir==='h'&&fixed===191;
-  const spacing = (b-a)/(balconyBank?4:b-a<14?1:2);
-  for (let pos = a; pos < b-1; pos += spacing) wallSpan(dir,fixed,pos,pos+1,base+sill,base+head,mat,3.3);
-  wallSpan(dir,fixed,b-1,b,base+sill,base+head,mat,3.3);
-  if (kind === 'clear' && sill < 0.12 && (f===0||balconyBank)) {
-    wallSpan(dir,fixed,a+1,b-1,base+0.72,base+0.754,mat,3.45);
-    if (f===0&&dir==='h') wallSpan(dir,fixed,a+1,b-1,base+1.70,base+1.727,mat,3.45);
+  const mid=(a+b)/2;
+  for(const x of [a,b-.73])wallSpan(dir,fixed,x,x+.73,base+sill+.039,base+head-.036,mat,2.55);
+  if(b-a>=14){
+    for(const side of [-1,1]){
+      const u=mid+.16*side;
+      wallSpan(dir,fixed+side*.45,u-.28,u+.28,base+sill+.039,base+head-.036,mat,.78);
+    }
+  }
+  if(kind==='clear'&&sill<.12&&f===0){
+    wallSpan(dir,fixed,a+.73,b-.73,base+.72,base+.749,mat,1.06);
+    if(dir==='h')wallSpan(dir,fixed,a+.73,b-.73,base+1.70,base+1.76,mat,1.20);
   }
 }
 
@@ -793,19 +835,18 @@ wallSpan('h',1.97,65,71,shojiHead,shojiHead+.058,mats.trim,.94);
 function addBalconySash(f,fixed,a,b,sill,head) {
   const center=(a+b)/2;
   const base=f*rise;
-  wallSpan('h',fixed,a,b,base+sill-0.023,base+sill+0.037,mats.frame,4.08);
-  wallSpan('h',fixed,a,b,base+head-0.035,base+head+0.019,mats.frame,4.10);
-  for (const edge of [a,b-0.7]) wallSpan('h',fixed,edge,edge+0.7,base+sill+0.037,base+head-0.035,mats.frame,3.8);
-  const fixedStart=f===2?center:a;
-  const fixedEnd=f===2?b:center;
-  const pane=wallSpan('h',fixed,fixedStart,fixedEnd,base+sill+0.038,base+head-0.037,mats.pane,0.28);
+  const z=fixed-.5,lo=base+sill+.031,hi=base+head-.032;
+  wallSpan('h',fixed,a,b,base+sill-.014,lo,mats.frame,2.4);
+  wallSpan('h',fixed,a,b,hi,base+head+.012,mats.frame,2.4);
+  for(const edge of [a,b-.68])wallSpan('h',fixed,edge,edge+.68,lo,hi,mats.frame,2.4);
+  const fixedStart=f===2?center:a,fixedEnd=f===2?b:center;
+  const pane=wallSpan('h',z,fixedStart,fixedEnd,lo,hi,mats.pane,paneThickness);
   pane.castShadow=false;
-  if (f===2) {
-    const mid=(fixedStart+fixedEnd)/2;
-    wallSpan('h',fixed,mid-0.38,mid+0.38,base+sill+0.037,base+head-0.035,mats.frame,2.9);
-  }
-  wallSpan('h',fixed,center-0.38,center+0.38,base+sill+0.037,base+head-0.035,mats.frame,2.9);
-  wallSpan('h',fixed,fixedStart+0.72,fixedEnd-0.72,base+0.73,base+0.767,mats.frame,2.9);
+  const stiles=f===2?[center,(fixedStart+fixedEnd)/2]:[center];
+  for(const c of stiles)wallSpan('h',z,c-.31,c+.31,lo,hi,mats.frame,.85);
+  const l=f===2?fixedStart:fixedStart+.68,r=f===2?fixedEnd-.68:fixedEnd;
+  wallSpan('h',z,l,r,base+.73,base+.758,mats.frame,.81);
+  for(const h of [lo,hi-.013])wallSpan('h',z,l,r,h,h+.013,mats.frame,.84);
   balconySliders.push({f,fixed,pane,a:f===2?a:center,b:f===2?center:b,side:f===2?1:-1,sill,head});
 }
 
@@ -896,7 +937,8 @@ function addWall(f,[x1,z1,x2,z2]) {
   wallHit(f,dir,fixed,solidStart,end);
 }
 
-const balconyGlass=finish('obscure',{opacity:0.86});
+const balconyGlass=finish('obscure',{opacity:.87});
+balconyGlass.userData.diffuser=true;
 for (let f=0;f<3;f++) {
   const base = f*rise;
   for (const [finish,x1,z1,x2,z2] of house.floors[f]) {
@@ -931,7 +973,7 @@ for (let f=0;f<3;f++) {
       wallSpan(dir,fixed,a,b,base+1.041,base+1.093,mats.frame,2.06);
       for(let i=0;i<count;i++){
         const u=a+i*spacing,v=u+spacing;
-        wallSpan(dir,fixed,u+0.35,v-0.35,base+0.13,base+0.9,balconyGlass,0.32).castShadow=false;
+        wallSpan(dir,fixed,u+0.35,v-0.35,base+0.13,base+0.9,balconyGlass,.18).castShadow=false;
         if(i||dir==='v') wallSpan(dir,fixed,u-0.53,u+0.53,base+0.05,base+1.06,mats.frame,1.72);
       }
       if(dir==='v') wallSpan(dir,fixed,b-0.54,b+0.54,base+0.05,base+1.06,mats.frame,1.72);
@@ -1172,9 +1214,11 @@ for(const [x,w,h] of [[72.1,1.9,.125],[76.3,3.6,.184],[86.5,2.9,.127]]){
     for(let i=-1;i<2;i++) box(x+i*.68-.25,134.04,x+i*.68+.25,134.16,1.214,1.235,controlsCase);
   }else box(x-.68,134.04,x+.68,134.15,1.217,1.284,porcelain);
 }
+const bathWhite=finish('sheet');
 const bathAccent=finish('bathPanel');
 const bathAluminum=finish('aluminum');
-const bathGlass=finish('acrylic');
+const bathGlass=finish('acrylic',{opacity:.90});
+bathGlass.userData.diffuser=true;
 function planarMirror(name,x,y,z,width,height,angle=0) {
   const compact=window.matchMedia('(max-width: 660px)').matches;
   const mirror=new THREE.Reflector(new THREE.PlaneGeometry(width*unit,height),{
@@ -1299,10 +1343,14 @@ function doorHardware(door,finish,level){
       fitting(group,easedBox(.117,.018,.023,.005),metal,x-.046,.958,side*.065);
       if(door.enter) spindle(group,metal,x,.876,z,.018,.012,'z');
     }
+  }else if(finish==='bath'){
+    fitting(group,easedBox(.22,.022,.031,.006),bathWhite,w*.5,.968,-.046);
+    for(const x of [w*.5-.092,w*.5+.092])fitting(group,easedBox(.019,.022,.04,.003),bathWhite,x,.968,-.027);
+    fitting(group,easedBox(.095,.017,.009,.003),bathAluminum,w*.52,.967,.018);
   }else if(type==='slide'){
     for(const side of [-1,1]){
       const x=finish==='sash'?w-.021:w-.054;
-      const z=finish==='sash' ? .026 : .020;
+      const z=finish==='sash' ? .017 : .020;
       fitting(group,easedBox(.028,.132,.005,.001),metal,x,.954,z*side);
       fitting(group,easedBox(.018,.111,.003,.0007),mats.frame,x,.954,(z+.003)*side);
     }
@@ -1324,7 +1372,7 @@ function doorway(f, dir, fixed, start, end, options) {
   const {type='hinge', pivot='start', side=1, finish='wood', frame=true,
     defaultOpen=true, passage=true, enter=null, label, sill=0.07, head=2.09} = options;
   const level=f*rise+(finish==='entrance'?entryLevel.inside:0);
-  const frameMat=finish==='bath'?bathAluminum:jamb;
+  const frameMat=finish==='bath'?bathWhite:finish==='glass'&&f===2?mats.frame:jamb;
   if (frame) {
     wallSpan(dir,fixed,start,end,level+2.035,level+ceiling,mats.wall,3);
     wallSpan(dir,fixed,start,end,level+2.01,level+2.052,frameMat,3.85);
@@ -1343,7 +1391,7 @@ function doorway(f, dir, fixed, start, end, options) {
   const closed=new THREE.Vector3((isHorizontal?anchor:fixed)*unit,0,(isHorizontal?fixed:anchor)*unit);
   const open=closed.clone();
   if (type==='slide') {
-    const trackOffset=options.trackOffset??(finish==='sash'?2.2:2.55);
+    const trackOffset=options.trackOffset??(finish==='sash' ? .5 : 2.55);
     open.x+=(isHorizontal?side*span:trackOffset)*unit;
     open.z+=(isHorizontal?trackOffset:side*span)*unit;
     closed.x+=(isHorizontal?0:trackOffset)*unit;
@@ -1360,15 +1408,20 @@ function doorway(f, dir, fixed, start, end, options) {
     parent.add(mesh);
   }
   function bathPanel(parent) {
-    part(0.02,width-0.02,0.035,1.994,bathGlass,0.32,parent);
-    for (const edge of [0,width-0.47]) part(edge,edge+0.47,0.025,2.005,bathAluminum,0.82,parent);
-    for (const h of [0.025,1.955]) part(0.47,width-0.47,h,h+0.05,bathAluminum,0.82,parent);
+    for(const [lo,hi] of [[.175,.949],[.987,1.96]])
+      part(.53,width-.53,lo,hi,bathGlass,.13,parent);
+    for(const edge of [0,width-.57])part(edge,edge+.57,.024,2.005,bathWhite,.77,parent);
+    for(const [lo,hi] of [[.025,.175],[.949,.987],[1.96,2.005]])
+      part(.57,width-.57,lo,hi,bathWhite,.74,parent);
+    for(const edge of [.57,width-.68])part(edge,edge+.11,.175,1.96,bathAluminum,.34,parent);
+    for(let k=0;k<5;k++)part(1.05,width-1.05,.054+.02*k,.06+.02*k,bathAluminum,.76,parent);
   }
   if (finish==='sash') {
-    const bars=f===2?[0,width/2-0.32,width-0.65]:[0,width-0.65];
-    part(0.4,width-0.4,sill+0.031,head-0.037,mats.pane,0.24);
-    for (const x of bars) part(x,x+0.65,sill+0.01,head-0.018,mats.frame,1.32);
-    for (const y of [sill+0.012,0.73,head-0.045]) part(0.51,width-0.51,y,y+0.045,mats.frame,1.32);
+    const bars=f===2?[0,width/2-.29,width-.58]:[0,width-.58];
+    part(.29,width-.29,sill+.044,head-.045,mats.pane,paneThickness);
+    for(const x of bars)part(x,x+.58,sill+.031,head-.032,mats.frame,.82);
+    for(const h of [sill+.031,head-.045])part(.58,width-.58,h,h+.013,mats.frame,.8);
+    part(.58,width-.58,.73,.758,mats.frame,.78);
   } else if (finish==='bath') bathPanel(leaf);
   else if (finish==='entrance') {
     const main=width>14,outer=main?-1:1;
@@ -1404,10 +1457,14 @@ function doorway(f, dir, fixed, start, end, options) {
       for(let h=.16+1.7/21;h<1.85;h+=1.7/21)
         part(inset,inset+jambWidth,h,h+.0075,entryStop,.87);
     }
+  } else if (finish==='glass'&&f===2) {
+    for(const x of [0,width-1.06])part(x,x+1.06,.023,2.005,mats.frame,1.16);
+    for(const h of [.023,.56,1.948])part(1.06,width-1.06,h,h+.057,mats.frame,1.12);
+    part(1.06,width-1.06,.08,1.948,satinGlass,paneThickness);
   } else if (finish==='glass') {
     part(0,1.05,0.022,1.995,doorWood);
     part(width-1.05,width,0.022,1.995,doorWood);
-    part(1.05,width-1.05,0.09,1.95,mats.frost,0.43);
+    part(1.05,width-1.05,0.09,1.95,satinGlass,paneThickness);
     for (const h of [0.026,0.47,0.96,1.45,1.943]) part(1.05,width-1.05,h,h+0.052,doorWood);
     if (width>18) part(width/2-0.48,width/2+0.48,0.08,1.944,doorWood);
   } else {
@@ -1446,6 +1503,8 @@ for(const u of [8.48,41.9])wallSpan('h',255,u,u+.62,entryLevel.inside,2.01,entry
 doorway(0,'h',255,9,20,{side:1,finish:'entrance',frame:false,defaultOpen:false,label:'玄関の子扉'});
 doorway(0,'h',255,20,42,{pivot:'end',side:1,finish:'entrance',frame:false,defaultOpen:false,enter:[30,240],label:'玄関の扉'});
 doorway(0,'v',47,191,214,{side:1,finish:'glass',label:'LDKの扉'});
+box(44.9,30,47.12,50,.001,.016,bathAluminum);
+box(45.48,30,46.24,50,.016,.019,bathWhite);
 doorway(0,'v',46,30,50,{type:'fold',side:-1,finish:'bath',defaultOpen:false,enter:[31,47],label:'浴室の折れ戸'});
 doorway(0,'v',96,39,59,{type:'slide',trackOffset:-2.55,side:-1,finish:'white',label:'洗面室の引き戸'});
 doorway(0,'h',39,101,116,{side:1,finish:'wood',defaultOpen:false,enter:[109,30],label:'1階トイレの扉'});
@@ -1599,36 +1658,10 @@ function pipe(points,radius,mat) {
 }
 
 const enamel=finish('resin',{side:THREE.DoubleSide});
-const bathWhite=finish('sheet');
-const warmFrost=finish('obscure',{opacity:0.36});
-basin([
-  [2.2,2.8,44,29.8,3.1,0.104], [2.2,2.8,44,29.8,3.1,0.555],
-  [3.1,3.8,43.1,28.9,3.5,0.583], [5.3,5.7,40.9,26.9,5.1,0.576],
-  [6.0,6.4,40.2,26.1,4.8,0.544], [8.3,8.2,38.2,24.0,5.5,0.241],
-  [10,9.4,36.9,22.9,5.3,0.216]
-],enamel);
-box(9.7,30,41,30.35,0.136,0.167,bathWhite);
-oval(13,15,0.222,0.026,0.003,0.026,metal);
-box(1.7,29.7,2.22,60.9,0.014,2.39,bathAccent);
-box(44.12,2.4,44.40,28.5,0.017,2.385,bathWhite);
-box(1.79,2.3,2.13,29.62,0.584,2.39,bathWhite);
-box(2.24,40,2.58,51,0.79,1.80,bathAluminum);
-planarMirror('浴室の鏡',2.63,1.295,45.5,10.4,0.972,Math.PI/2);
-box(2.66,41,2.86,50,1.751,1.773,metal);
-box(2.46,43,9.4,52.2,0.646,0.691,mats.frame);
-for (const y of [0.94,1.22]) box(2.5,54.5,6.4,59.2,y,y+0.033,mats.frame);
-pipe([[3.3,0.95,35.5],[3.3,1.31,35.5],[3.3,1.93,35.5]],0.014,metal);
-pipe([[3.3,1.93,35.5],[4.4,1.975,35.5],[5.8,1.91,35.5]],0.019,metal);
-pipe([[5.0,0.76,36.5],[6.1,0.39,38.6],[8.2,0.43,37.7],[6.0,1.86,35.5]],0.009,metal);
-pipe([[11,0.62,5.8],[11,0.7,5.8],[13,0.7,5.8],[13.6,0.64,5.8]],0.013,metal);
-pipe([[16,0.88,3.6],[16,0.96,3.2],[27,0.96,3.2],[27,0.88,3.6]],0.014,metal);
-// Flexible seals at the tub apron and panel joints.
-box(2.19,30,2.39,60.4,.014,.027,bathWhite,false);
-box(3.8,29.76,42.4,30.02,.102,.114,bathWhite,false);
-box(9.45,47.65,15.55,53.15,.006,.014,mats.frame,false);
-box(9.62,47.82,15.38,52.98,.014,.016,bathWhite,false);
-for (let x=10;x<=14.9;x+=0.8) box(x,48.5,x+0.28,52.3,0.016,0.019,metal,false);
-box(8,37,21,43,2.39,2.429,ceilingLight);
+wetFixtures();
+box(8,37,21,48,2.39,2.429,ceilingLight);
+box(2.28,29.78,44.48,60.47,0,.003,finish('wetFloor',{color:'#d9d8d1'}),false).userData.targetFloor=0;
+collisions[0].push([2,39,9.95,60]);
 // Local fittings in the photographed service rooms. Intensities are estimates
 // in scene exposure units, with inverse-square falloff and bounded throw.
 function fixture(x,z,targetX,targetZ,power,angle,tint){
@@ -1642,35 +1675,15 @@ function fixture(x,z,targetX,targetZ,power,angle,tint){
   light.shadow.normalBias=.009;
   scene.add(light,light.target);
 }
-fixture(14.5,40,24,23,5.2,1.04,'#fff1dd');
+fixture(14.5,42.5,15,31,6.45,1.17,'#fff7ed');
 fixture(48,88,42,112,3.8,1.00,'#fff6e9');
 box(28,42,39,51,2.40,2.431,bathWhite);
 for (let x=29;x<38;x+=1.05) box(x,43,x+0.48,50,2.395,2.403,mats.frame,false);
-for (const [x,u] of [[6.1,24.2],[26.0,44.8]]) {
-  box(x,1.55,u,1.66,1.32,1.966,warmFrost,false);
-}
-const paneWire=[];
-for (const [x,u] of [[6.1,24.2],[26,44.8]]) for (const slope of [-1,1]) {
-  for (let offset=-19;offset<24;offset+=3) {
-    const riseAt=t=>offset+slope*t;
-    const bounds=slope>0?[-offset,u-x-offset]:[offset-u+x,offset];
-    const low=Math.max(0,bounds[0]),high=Math.min(16.3,bounds[1]);
-    if (high<=low) continue;
-    paneWire.push((x+riseAt(low))*unit,1.32+low*unit,1.68*unit,
-                  (x+riseAt(high))*unit,1.32+high*unit,1.68*unit);
-  }
-}
-const wireGeo=new THREE.BufferGeometry();
-wireGeo.setAttribute('position',new THREE.Float32BufferAttribute(paneWire,3));
-scene.add(new THREE.LineSegments(wireGeo,new THREE.LineBasicMaterial({color:'#748899',transparent:true,opacity:0.31})));
 collisions[0].push([2,1,44,30]);
 
-const vanityFinish=finish('greyPanel');
-vanityFinish.color.multiplyScalar(1.40);
-// The first-floor vanity has a lit three-panel mirror, a white bowl and gray fronts.
-for (const [f,x,z,width] of [[0,47,3,27],[1,98,3,17]]) {
-  const y=f*rise;
-  const front=f===0?vanityFinish:doorWood;
+washStand();
+{
+  const f=1,x=98,z=3,width=17,y=rise,front=doorWood;
   const center=x+width/2;
   box(x,z,x+width,z+13,y+0.026,y+0.774,front);
   box(x+0.55,z+12.78,x+width-0.55,z+13.22,y+0.09,y+0.758,front);
@@ -1687,22 +1700,9 @@ for (const [f,x,z,width] of [[0,47,3,27],[1,98,3,17]]) {
   ],enamel);
   oval(center,z+7.5,y+0.761,0.019,0.006,0.019,metal);
   pipe([[center,y+0.846,z+1.25],[center,y+0.972,z+1.25],[center,y+0.979,z+3.65],[center,y+0.929,z+4.55]],0.012,metal);
-  if (f===0) {
-    box(x+0.5,z+0.15,x+width-0.5,z+1.57,y+1.032,y+1.91,bathWhite);
-    planarMirror('洗面台の三面鏡',center,y+1.474,z+1.75,width-1.55,0.736);
-    for (const split of [1,2]) {
-      const a=x+0.7+split*(width-1.4)/3;
-      box(a-0.13,z+1.77,a+0.13,z+1.96,y+1.106,y+1.843,bathAluminum);
-    }
-    box(x+0.62,z+1.65,x+width-0.62,z+2.77,y+1.846,y+1.881,ceilingLight);
-    const vanityLamp=new THREE.SpotLight('#f2f4ec',7.4,1.76,0.60,0.72,2);
-    vanityLamp.position.set(center*unit,y+1.83,(z+5)*unit);
-    vanityLamp.target.position.set(center*unit,y+0.79,(z+8)*unit);
-    scene.add(vanityLamp,vanityLamp.target);
-    box(x+1.2,z+1.57,x+width-1.2,z+2.4,y+1.046,y+1.083,bathWhite);
-    box(84,39,91.2,45.8,0.006,0.015,bathWhite);
-    oval(87.6,42.4,0.017,0.022,0.002,0.022,metal);
-  } else box(x+1.1,z+0.15,x+width-0.9,z+1.8,y+1.79,y+1.85,ceilingLight);
+  // The compact washstand is under a window. Mount the light above the reveal.
+  box(x+.92,1.48,x+width-.92,3.78,y+2.137,y+2.21,bathWhite);
+  box(x+1.2,1.77,x+width-1.2,3.7,y+2.125,y+2.137,ceilingLight);
   collisions[f].push([x-0.45,z,x+width+0.45,z+14]);
 }
 

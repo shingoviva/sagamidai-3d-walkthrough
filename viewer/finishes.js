@@ -10,7 +10,7 @@ const finishes={
   walnut:    {base:'#624937',rough:.44,map:'veneer',size:[1.04,2.1],relief:.09,coat:.16,polish:.29},
   rail:      {base:'#583a29',rough:.36,map:'veneer',size:[.63,1.4],relief:.07,coat:.22,polish:.23},
   greyPanel: {base:'#85817b',rough:.53,map:'stone',size:[1.19,1.19],relief:.13,coat:.08,polish:.42},
-  bathPanel: {base:'#928980',contrast:.68,rough:.28,map:'stone',size:[1.35,.32],relief:.08,coat:.44,polish:.12},
+  bathPanel: {base:'#716a62',contrast:.68,rough:.255,map:'stone',size:[1.35,.32],relief:.08,coat:.44,polish:.12},
   entryTile: {base:'#aeaaa5',contrast:.45,rough:.48,map:'stone',size:[.91,.91],relief:.18},
   wetFloor:  {base:'#c8c2b8',contrast:.28,rough:.61,map:'stone',size:[.74,.74],relief:.09},
   counter:   {base:'#e0ded7',rough:.31,map:'stone',contrast:.15,size:[.60,.60],relief:.027,coat:.12,polish:.28},
