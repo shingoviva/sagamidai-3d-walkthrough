@@ -4,7 +4,7 @@ const view = document.querySelector('#view');
 const unit = 0.03832;
 const rise = 2.7;
 const ceiling = 2.43;
-const eye = 1.36;
+const eye = 1.21;
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#b9cdd9');
 scene.fog = new THREE.Fog('#dbe7eb', 10, 25);
@@ -60,7 +60,7 @@ const rooms = [
 ];
 
 function material(color, options = {}) {
-  return new THREE.MeshStandardMaterial({color, roughness: 0.8, envMapIntensity:0.27, ...options});
+  return new THREE.MeshStandardMaterial({color, roughness: 0.8, envMapIntensity:0.18, ...options});
 }
 
 function woodTexture() {
@@ -188,6 +188,167 @@ function daylightAtlas(){
   tex.needsUpdate=true;
   return tex;
 }
+// True north is about 22° clockwise from the top of the plan.
+// NOAA fractional-year approximation, with the calendar date in Japan.
+function solarVector(hour, now=new Date()){
+  const date=new Date(now.getTime()+9*3600000),year=date.getUTCFullYear();
+  const jan=Date.UTC(year,0,1),days=(Date.UTC(year+1,0,1)-jan)/86400000;
+  const day=Math.floor((date-jan)/86400000), g=2*Math.PI/days*(day+(hour-12)/24);
+  const {sin,cos,PI}=Math,rad=PI/180,lat=35.511859*rad;
+  const eq=229.18*(0.000075+0.001868*cos(g)-0.032077*sin(g)-0.014615*cos(2*g)-0.040849*sin(2*g));
+  const dec=0.006918-0.399912*cos(g)+0.070257*sin(g)-0.006758*cos(2*g)+0.000907*sin(2*g)-0.002697*cos(3*g)+0.00148*sin(3*g);
+  const ha=((hour-12)*15+139.414237-135+eq/4)*rad;
+  const east=-cos(dec)*sin(ha);
+  const north=cos(lat)*sin(dec)-sin(lat)*cos(dec)*cos(ha);
+  const up=sin(lat)*sin(dec)+cos(lat)*cos(dec)*cos(ha);
+  const angle=22*rad;
+  return new THREE.Vector3(east*cos(angle)+north*sin(angle),up,east*sin(angle)-north*cos(angle)).normalize();
+}
+
+// Coarse diffuse GI. The three stacked volumes share one bilinear texture.
+// Cache first-hit links between empty cells and facing surfaces. For each sun
+// position, transport incident energy from the illuminated surfaces twice.
+const giVolumes=[[],[],[]];
+const giW=31,giD=53,giH=12,giLayer=giW*giD,giSize=giLayer*giH;
+const giBytes=new Uint8Array(giSize*3*4);
+const giTexture=new THREE.DataTexture(giBytes,giW,giD*giH*3);
+giTexture.minFilter=giTexture.magFilter=THREE.LinearFilter;
+function buildTransport(f){
+  const sx=146*unit/(giW-1),sz=255*unit/(giD-1),sy=ceiling/giH;
+  const solid=new Uint8Array(giSize),depth=f===2?39:51;
+  const index=(x,y,z)=>x+z*giW+y*giLayer;
+  function block(x,y,z,u,v,w,kind){
+    const lo=Math.max(0,Math.round(x/sx)),hi=Math.min(giW-1,Math.round(u/sx));
+    for(let j=Math.max(0,Math.floor(y/sy));j<Math.min(giH,Math.ceil(v/sy));j++)
+      for(let k=Math.max(0,Math.round(z/sz));k<=Math.min(giD-1,Math.round(w/sz));k++)
+        solid.fill(kind,index(lo,j,k),index(hi,j,k)+1);
+  }
+  for(const [x,y,z,u,v,w] of giVolumes[f]) block(x,y-f*rise,z,u,v-f*rise,w,1);
+  for(const d of doors) if(d.floor===f&&!d.passage){
+    const horizontal=d.dir==='h';
+    const [x,z,u,w]=horizontal?[d.start,d.fixed,d.end,d.fixed]:[d.fixed,d.start,d.fixed,d.end];
+    block(x*unit,0,z*unit,u*unit,2.03,w*unit,2);
+  }
+  if(f===0){
+    block(0,0,112*unit,65*unit,0.9,132*unit,2);
+    block(0,0,64*unit,69*unit,0.88,78*unit,2);
+  }
+  // Resolve the exterior envelope explicitly so narrow windows survive voxelisation.
+  const front=f===2?191:255;
+  for(let y=0;y<giH;y++) for(let z=0;z<=depth;z++) for(let x=0;x<giW;x++){
+    if(x&&x<giW-1&&z&&z<depth) continue;
+    const horizontal=z===0||z===depth;
+    const line=horizontal?(z?front:0):(x?146:0);
+    const t=horizontal?x*sx/unit:z*sz/unit,h=(y+0.5)*sy;
+    const win=house.windows[f].find(([dir,l,a,b,s,e])=>dir===(horizontal?'h':'v')&&l===line&&t>a&&t<b&&h>s&&h<e);
+    solid[index(x,y,z)]=win?(win[6]==='clear'?3:4):1;
+  }
+  const air=[],links=[],points=[];
+  for(let y=0;y<giH;y++)for(let z=1;z<depth;z++)for(let x=1;x<giW-1;x++){
+    const i=index(x,y,z);
+    if(!solid[i]) {air.push(i);points.push(x,y,z);}
+  }
+  // Trace in plan space to the air cell adjoining the first solid face.
+  function ray(x,y,z,dx,dy,dz,sun){
+    let last=index(x,y,z);
+    for(let n=0;n<120;n++){
+      x+=dx;y+=dy;z+=dz;
+      const a=Math.round(x),b=Math.round(y),c=Math.round(z);
+      if(b<0||b>=giH) return sun?0:last;
+      const j=index(a,b,c);
+      if(solid[j]) return sun?(solid[j]===3?1:solid[j]===4?0.18:0):last;
+      last=j;
+    }
+    return sun?0:last;
+  }
+  const dirs=[];
+  for(let n=0;n<24;n++){
+    const v=(n+0.5)/12-1,r=Math.sqrt(1-v*v),angle=n*2.399963;
+    dirs.push([0.115*r*Math.cos(angle)/sx,0.115*v/sy,0.115*r*Math.sin(angle)/sz]);
+  }
+  // Short-range occlusion, independent of the time of day.
+  const faces=[];
+  for(let k=0;k<air.length;k++){
+    const i=air[k],x=points[3*k],y=points[3*k+1],z=points[3*k+2];
+    let proximity=0;
+    for(const [dx,dy,dz] of dirs){
+      const hit=ray(x,y,z,dx,dy,dz,false);
+      links.push(hit);
+      const u=hit%giW-x,v=Math.floor(hit/giW)%giD-z,w=Math.floor(hit/giLayer)-y;
+      proximity+=1/(1+0.45*(u*u+v*v+w*w));
+    }
+    giBytes[4*(f*giSize+i)+3]=Math.round(255*proximity/dirs.length);
+    for(const [offset,nx,ny,nz] of [[-1,1,0,0],[1,-1,0,0],[-giW,0,0,1],[giW,0,0,-1],[-giLayer,0,1,0],[giLayer,0,-1,0]]){
+      const kind=solid[i+offset]??1;
+      if(kind&&kind<3) faces.push({i,x,y,z,nx,ny,nz,albedo:kind===2?[0.32,0.22,0.15]:ny===1?[0.64,0.45,0.29]:[0.78,0.76,0.73]});
+    }
+  }
+  // Keep filtering on the room side of each partition. This suppresses
+  // grid-shaped bands in smooth plaster without bleeding through walls.
+  const offsets=[-1,1,-giW,giW,-giLayer,giLayer];
+  const neighbors=new Uint16Array(air.length*6);
+  for(let k=0;k<air.length;k++) for(let n=0;n<6;n++){
+    const i=air[k],j=i+offsets[n];
+    neighbors[k*6+n]=solid[j]===0?j:i;
+  }
+  const proximity=new Uint8Array(giSize);
+  for(const i of air) proximity[i]=giBytes[4*(f*giSize+i)+3];
+  for(let k=0;k<air.length;k++){
+    const i=air[k];
+    let total=proximity[i]*6;
+    for(let n=0;n<6;n++) total+=proximity[neighbors[k*6+n]];
+    giBytes[4*(f*giSize+i)+3]=Math.round(total/12);
+  }
+  const source=new Float32Array(giSize*3),scatter=new Float32Array(source.length),sum=new Float32Array(source.length);
+  const hits=Uint16Array.from(links);
+  return (sun,power,tint)=>{
+    source.fill(0);sum.fill(0);
+    for(const p of faces){
+      const cosine=p.nx*sun.x+p.ny*sun.y+p.nz*sun.z;
+      if(cosine<=0) continue;
+      const energy=cosine*power*ray(p.x,p.y,p.z,0.115*sun.x/sx,0.115*sun.y/sy,0.115*sun.z/sz,true);
+      for(let c=0;c<3;c++) source[3*p.i+c]+=energy*p.albedo[c]*tint[c];
+    }
+    for(let bounce=0;bounce<2;bounce++){
+      scatter.fill(0);
+      for(let k=0;k<air.length;k++){
+        const dst=air[k]*3;
+        for(let j=k*24;j<k*24+24;j++){
+          const src=hits[j]*3;
+          for(let c=0;c<3;c++) scatter[dst+c]+=source[src+c]/24;
+        }
+        for(let c=0;c<3;c++) sum[dst+c]+=scatter[dst+c];
+      }
+      source.fill(0);
+      for(const p of faces) for(let c=0;c<3;c++){
+        const i=p.i*3+c;
+        source[i]=Math.max(source[i],scatter[i]*p.albedo[c]*0.73);
+      }
+    }
+    for(let pass=0;pass<3;pass++){
+      for(let k=0;k<air.length;k++){
+        const idx=air[k]*3;
+        for(let c=0;c<3;c++){
+          let v=sum[idx+c]*3;
+          for(let n=0;n<6;n++) v+=sum[neighbors[k*6+n]*3+c];
+          scatter[idx+c]=v/9;
+        }
+      }
+      sum.set(scatter);
+    }
+    for(const i of air){
+      const dst=4*(f*giSize+i);
+      for(let c=0;c<3;c++) giBytes[dst+c]=Math.round(255*(1-Math.exp(-sum[i*3+c])));
+    }
+  };
+}
+let transport;
+function updateGI(sun,power,color){
+  transport??=[0,1,2].map(buildTransport);
+  for(const solve of transport) solve(sun,power,color.toArray());
+  giTexture.needsUpdate=true;
+}
+
 const lightAtlas=daylightAtlas();
 const indirectStrength={value:1};
 const indirectTint={value:new THREE.Color('#ffe1be')};
@@ -197,6 +358,7 @@ plasterRelief.colorSpace=THREE.NoColorSpace;
 
 function roomShading(mat, baseboard = false) {
   mat.onBeforeCompile=shader=>{
+    shader.uniforms.giField={value:giTexture};
     shader.uniforms.atlas={value:lightAtlas};
     shader.uniforms.houseBounce=indirectStrength;
     shader.uniforms.houseTint=indirectTint;
@@ -208,6 +370,14 @@ varying vec3 vHousePosition;
 uniform float houseBounce;
 uniform vec3 houseTint;
 uniform sampler2D atlas;
+uniform sampler2D giField;
+vec4 sampleGI(vec3 p,vec3 n,float level){
+  vec3 probe=p+n*0.21;
+  vec2 plan=clamp(probe.xz/0.03832/vec2(146.,255.)*vec2(30.,52.),vec2(0.),vec2(30.,52.));
+  float y=clamp((probe.y-level*2.7)*12./2.43-0.5,0.,11.);
+  vec2 uv=(plan+vec2(0.5,0.5+(floor(y)+12.*clamp(level,0.,2.))*53.))/vec2(31.,1908.);
+  return mix(texture2D(giField,uv),texture2D(giField,uv+vec2(0.,1./36.)),fract(y));
+}
 `+shader.fragmentShader;
     if (baseboard) shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>',`
 #include <color_fragment>
@@ -227,7 +397,8 @@ float h=mod(vHousePosition.y+0.002,2.7);
 vec2 lookup=clamp(planPos+2.5,vec2(0.5),vec2(150.5,261.5));
 lookup.y+=clamp(level,0.0,2.0)*262.0;
 vec3 sampleLight=texture2D(atlas,lookup/vec2(151.0,786.0)).rgb;
-vec3 faceAxis=abs(inverseTransformDirection(normal,viewMatrix));
+vec3 worldN=inverseTransformDirection(normal,viewMatrix);
+vec3 faceAxis=abs(worldN);
 float contact=dot(sampleLight.gb,vec2(1.0)-faceAxis.xz);
 float ao=exp(-contact*0.37);
 float edgeY=min(h,abs(2.43-h));
@@ -241,8 +412,10 @@ if(h<0.01 && level==0.0){
 float sky=sampleLight.r;
 float daylightGain=houseBounce*sky;
 vec3 indirect=mix(houseTint,vec3(0.93,0.97,1.0),smoothstep(0.0,1.8,h));
-outgoingLight=ao*(outgoingLight*(0.76+sky*0.55)+diffuseColor.rgb*
-  (indirect*(0.09+daylightGain*0.88)+houseTint*0.13*exp(-h*1.25)));
+vec4 giBounce=sampleGI(vHousePosition,worldN,level);
+ao*=1.0-0.42*smoothstep(0.22,0.85,giBounce.a);
+outgoingLight=ao*(outgoingLight*(0.53+sky*0.54)+diffuseColor.rgb*
+  (indirect*(0.018+daylightGain*0.43)+houseTint*0.047*exp(-h*1.25)+giBounce.rgb*0.77));
 #include <opaque_fragment>
 `);
   };
@@ -254,7 +427,7 @@ const floorRoughness=grain([221,221,221],24,true);
 floorRoughness.colorSpace=THREE.NoColorSpace;
 const mats = {
   wall:material('#ffffff',{map:plaster,bumpMap:plasterRelief,bumpScale:0.0034,side:THREE.DoubleSide}), ceiling:material('#ffffff',{map:grain([242,240,235],6),side:THREE.DoubleSide}), trim:material('#4b352c'),
-  frame:material('#272526',{metalness:0.25}), wood:material('#fff7ed',{map:timber,roughnessMap:floorRoughness,roughness:0.47,envMapIntensity:0.58,bumpMap:timber,bumpScale:0.0014}),
+  frame:material('#272526',{metalness:0.25}), wood:material('#fff7ed',{map:timber,roughnessMap:floorRoughness,roughness:0.47,envMapIntensity:0.29,bumpMap:timber,bumpScale:0.0014}),
   tile:material('#ffffff',{map:grain([181,174,166],15)}), outside:material('#f2f0ed',{map:grain([181,182,177],25),bumpMap:plasterRelief,bumpScale:0.004}), tatami:material('#ffffff',{map:grain([162,160,121],23,true)}),
   tatamiEdge:material('#444e3c'), exterior:material('#e2ded5'), roof:material('#434b50'),
   white:material('#fffdf9'), cabinet:material('#504943'), fabric:material('#99928a'),
@@ -294,6 +467,11 @@ function easedBox(w,h,d,r) {
 
 function box(x1, z1, x2, z2, y1, y2, mat, casts = true) {
   if (x2 <= x1 || z2 <= z1 || y2 <= y1) return;
+  if(mat===mats.wall){
+    const f=Math.floor((y1+0.001)/rise);
+    giVolumes[f].push([x1*unit,y1,z1*unit,x2*unit,y2,z2*unit]);
+    return;
+  }
   const width = (x2-x1)*unit;
   const depth = (z2-z1)*unit;
   const bevel=mat.userData.bevel;
@@ -382,8 +560,7 @@ function addBalconySash(f,fixed,a,b,sill,head) {
 
 // Union the wall volumes on their exact breakpoints. Emit only boundary faces,
 // including jambs and lintels. Corners share vertices at identical coordinates.
-const wallVolumes=[];
-function plasterShell(){
+function plasterShell(wallVolumes){
   const axes=[0,1,2].map(i=>Array.from(new Set(wallVolumes.flatMap(v=>[v[i],v[i+3]]))).sort((a,b)=>a-b));
   const [nx,ny,nz]=axes.map(a=>a.length);
   const step=[1,nx,nx*ny], cells=new Uint8Array(nx*ny*nz);
@@ -416,7 +593,7 @@ function plasterShell(){
   const mesh=new THREE.Mesh(g,mats.wall);
   mesh.receiveShadow=mesh.castShadow=true;
   scene.add(mesh);
-  wallVolumes.length=0;
+
 }
 
 function addWall(f,[x1,z1,x2,z2]) {
@@ -437,7 +614,7 @@ function addWall(f,[x1,z1,x2,z2]) {
     if(a===start&&joint(a)) a-=1.5;
     if(b===end&&joint(b)) b+=1.5;
     const l=(fixed-1.5)*unit,r=(fixed+1.5)*unit;
-    wallVolumes.push(horizontal?[a*unit,base+bottom,l,b*unit,base+top,r]
+    giVolumes[f].push(horizontal?[a*unit,base+bottom,l,b*unit,base+top,r]
                                :[l,base+bottom,a*unit,r,base+top,b*unit]);
     if (exterior) {
       const sign = fixed === 0 ? -1 : 1;
@@ -487,7 +664,7 @@ for (let f=0;f<3;f++) {
     }
   }
   for (const segment of house.walls[f]) addWall(f,segment);
-  plasterShell();
+
   if (f>0) {
     const front = f===1 ? 255 : 191;
     const end = f===1 ? 278 : 255;
@@ -810,7 +987,11 @@ function doorway(f, dir, fixed, start, end, options) {
     const panel=new THREE.Group();
     panel.position.x=width*unit;
     if (finish==='bath') bathPanel(panel);
-    else part(0.15,width-0.16,0.026,1.995,finish==='white'?porcelain:doorWood,0.8,panel);
+    else {
+      part(0.045,width-0.035,0.026,1.995,finish==='white'?porcelain:doorWood,0.8,panel);
+      part(-0.055,0.06,0.027,1.992,mats.trim,0.31,panel);
+      if(!passage) part(width-0.04,width+0.26,0.027,1.992,mats.trim,0.30,panel);
+    }
     leaf.add(panel);
     door.panel=panel;
   }
@@ -863,10 +1044,17 @@ function closet(f,dir,front,a,b,back,style) {
     : box(r,p,s,q,y+bt,y+top,mat);
   // Built-ins meet the ceiling, with a recessed head rail below the soffit.
   side(a,b,lo,hi,2.032,ceiling,mats.wall);
+  // Return plaster to the nearest partition, including the narrow strips
+  // between adjacent cupboards. Keep moving faces clear of the returns.
+  const returns=dir==='h'?[0,...house.walls[f].filter(([x,z,u,w])=>x===u&&z<=lo&&w>=hi).map(w=>w[0]),146]:[0,36,61];
+  for(const edge of returns){
+    if(edge<a&&a-edge<=3.1) side(edge,a,lo,hi,0,ceiling,mats.wall);
+    if(edge>b&&edge-b<=3.1) side(b,edge,lo,hi,0,ceiling,mats.wall);
+  }
   side(a,b,front-0.82,front+0.82,1.997,2.045,jamb);
   const framing=style==='wardrobe'?walnut:mats.trim;
   for (const edge of [a,b-1.35]) side(edge,edge+1.35,lo+0.07,hi-0.07,0.014,2.032,framing);
-  side(a+1.4,b-1.4,back-0.5,back+0.5,0.017,2.11,closetBack);
+  side(a+1.32,b-1.32,back-0.5,back+0.5,0.017,2.032,closetBack);
   side(a+1.4,b-1.4,lo+0.25,hi-0.25,1.72,1.76,closetBack);
   side(a+1.4,b-1.4,lo+0.3,hi-0.3,0.018,0.041,framing);
   const direction=front>back?1:-1;
@@ -874,7 +1062,7 @@ function closet(f,dir,front,a,b,back,style) {
   const label=style==='wardrobe'?'クローゼットの扉':'押し入れの扉';
   const options={defaultOpen:false,passage:false,frame:false,label};
   if (style==='sliding') {
-    const movable=doorway(f,dir,front,a+0.5,center+0.55,{...options,type:'slide',side:1,finish:'white'});
+    const movable=doorway(f,dir,front,a+0.5,center+0.55,{...options,type:'slide',trackOffset:-1.28,side:1,finish:'white'});
     const fixed=side(center-0.42,b-0.55,front-0.7,front+0.33,0.028,2.0,porcelain);
     fixed.userData.door=movable;
     side(a+1.45,b-1.4,lo+0.31,hi-0.31,0.82,0.86,closetBack);
@@ -900,6 +1088,16 @@ closet(1,'h',181,97,145,159,'wardrobe');
 closet(2,'v',119,2,59,145,'wardrobe');
 closet(2,'h',88,2,48,63,'wardrobe');
 closet(2,'h',88,49,94,63,'wardrobe');
+
+// Seal small offsets where plan strokes meet door openings and built-ins.
+box(45.5,188.5,48.5,191,0,ceiling,mats.wall);
+
+box(96,37.5,99,39,0,ceiling,mats.wall);
+box(50,130,72,132,rise,rise+ceiling,mats.wall);
+box(48,63,49,88,2*rise,2*rise+ceiling,mats.wall);
+box(97,133.5,98,136.5,2*rise,2*rise+ceiling,mats.wall);
+box(1.5,108,22,110,rise+2.032,rise+ceiling,mats.wall);
+for(const volumes of giVolumes) plasterShell(volumes);
 
 // Unit bath from the listing photos: rounded white tub under the rear window,
 // dark shower panel on the end wall, and a full-height mirror and shower rail.
@@ -1105,23 +1303,25 @@ skyDome.renderOrder=-10;
 skyDome.raycast=()=>{};
 scene.add(skyDome);
 const skyPalette={
-  morning:['#89b9df','#e1e2d8',0.23],
+  morning:['#7aa4cd','#f6e1c9',0.39],
   noon:['#76a8d4','#dbe7eb',0.15],
   late:['#91aacc','#e7d3b3',0.29],
   cloud:['#9eafbd','#dce1e2',0.05]
 };
 
 const lightStates = {
-  morning: [-24,17,23,'#fff0d6',2.75,'#c4dcf4',1.28,0.48],
-  noon: [0,21,26,'#fff4e4',2.65,'#d4e5f6',1.30,0.43],
-  late: [29,11,11,'#ffce97',2.6,'#c6d7ef',1.14,0.46],
-  cloud: [-9,23,22,'#d4e1f3',0.24,'#d1deec',1.62,0.51]
+  morning: [8.5,'#ffd198',5.25,'#b7d5ff',0.88,0.26],
+  noon: [12,'#fff1da',4.0,'#d4e5f6',1.14,0.35],
+  late: [15.5,'#ffc586',3.55,'#bfd1eb',0.86,0.29],
+  cloud: [12,'#dae8ff',0.18,'#d1deec',1.55,0.44]
 };
 function setLight(mode) {
-  const [x,y,z,sunColor,sunPower,skyColor,skyPower,fill] = lightStates[mode];
-  daylight.position.set(x,y,z);
+  const [hour,sunColor,sunPower,skyColor,skyPower,fill] = lightStates[mode];
+  const sun=solarVector(hour);
+  daylight.position.copy(daylight.target.position).addScaledVector(sun,30);
   daylight.color.set(sunColor);
-  daylight.intensity=sunPower;
+  daylight.intensity=sunPower*THREE.MathUtils.smoothstep(sun.y,0,0.22);
+  updateGI(sun,daylight.intensity,daylight.color);
   const [skyTop,skyHorizon,haze]=skyPalette[mode];
   skyUniforms.zenith.value.set(skyTop);
   skyUniforms.horizon.value.set(skyHorizon);
@@ -1785,7 +1985,7 @@ function start() {
     }
   }
   renderer.toneMapping=THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure=1.23;
+  renderer.toneMappingExposure=1.02;
   renderer.shadowMap.enabled=true;
   renderer.shadowMap.type=THREE.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate=false;
@@ -1799,8 +1999,8 @@ function start() {
   daylight.castShadow=true;
   daylight.shadow.mapSize.set(2048,2048);
   Object.assign(daylight.shadow.camera,{left:-9,right:9,top:10,bottom:-10,near:0.5,far:60});
-  daylight.shadow.normalBias=0.028;
-  daylight.shadow.bias=-0.00042;
+  daylight.shadow.normalBias=0.013;
+  daylight.shadow.bias=-0.00015;
   scene.add(daylight,daylight.target);
   const resize=()=>{
     const width=view.clientWidth,height=view.clientHeight;
@@ -1809,7 +2009,7 @@ function start() {
     const deg=THREE.MathUtils.radToDeg;
     const zoom=Math.tan(rad(camera.fov)/2)/Math.tan(rad(baseFov)/2);
     camera.aspect=width/height;
-    baseFov=THREE.MathUtils.clamp(deg(2*Math.atan(Math.tan(rad(87)/2)/camera.aspect)),38,85);
+    baseFov=THREE.MathUtils.clamp(deg(2*Math.atan(Math.tan(rad(90)/2)/camera.aspect)),38,88);
     setFov(deg(2*Math.atan(Math.tan(rad(baseFov)/2)*zoom)));
     renderer.setSize(width,height,false);
     renderer.shadowMap.needsUpdate=true;
@@ -1817,7 +2017,8 @@ function start() {
   new ResizeObserver(resize).observe(view);
   resize();
   installControls();
-  setLight('noon');
+  document.querySelector('#light').value='morning';
+  setLight('morning');
   go(0,rooms[0].length-1);
   locationLabel.textContent='玄関ポーチ · 扉をタップ';
   let last=performance.now();
