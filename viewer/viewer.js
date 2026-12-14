@@ -1514,7 +1514,7 @@ function positionDoor(door) {
     THREE.MathUtils.smoothstep(door.amount,0,.24);
   const slide=door.sash?THREE.MathUtils.smoothstep(door.amount,.24,1):door.amount;
   door.leaf.position.copy(door.closed).lerp(door.open,slide);
-  door.leaf.rotation.y=door.closedAngle+door.delta*(door.shoe||door.label.includes('玄関')?THREE.MathUtils.smoothstep(door.amount,0,1):door.amount);
+  door.leaf.rotation.y=door.closedAngle+door.delta*(door.shoe||door.closer||door.label.includes('玄関')?THREE.MathUtils.smoothstep(door.amount,0,1):door.amount);
   if (door.panel) door.panel.rotation.y=-door.delta*door.amount*1.91;
 }
 
@@ -1522,8 +1522,10 @@ wallSpan('h',255,9,42,2.01,ceiling,mats.wall,3);
 wallSpan('h',255,9,42,1.999,2.052,entryStop,3.85);
 for(const u of [8.48,41.9])wallSpan('h',255,u,u+.62,entryLevel.inside,2.01,entryStop,3.85);
 doorway(0,'h',255,9,20,{side:1,finish:'entrance',frame:false,defaultOpen:false,label:'玄関の子扉'});
-doorway(0,'h',255,20,42,{pivot:'end',side:1,finish:'entrance',frame:false,defaultOpen:false,enter:[30,240],label:'玄関の扉'});
-doorway(0,'v',47,191,214,{side:1,finish:'glass',label:'LDKの扉'});
+const frontDoor=doorway(0,'h',255,20,42,{pivot:'end',side:1,finish:'entrance',frame:false,defaultOpen:false,enter:[30,240],label:'玄関の扉'});
+const livingDoor=doorway(0,'v',47,191,214,{side:1,finish:'glass',label:'LDKの扉'});
+const closers=[frontDoor,livingDoor];
+for(const door of closers)door.closer={delay:null,closing:false};
 box(44.9,30,47.12,50,.001,.016,bathAluminum);
 box(45.48,30,46.24,50,.016,.019,bathWhite);
 doorway(0,'v',46,30,50,{type:'fold',side:-1,finish:'bath',defaultOpen:false,enter:[31,47],label:'浴室の折れ戸'});
@@ -2141,6 +2143,7 @@ function move(dt) {
   }
   if (nx===x && nz===z) return;
   const y=elevation(nx,nz);
+  recordPassage(x,z,nx,nz);
   camera.position.set(nx*unit,eye+y,nz*unit);
   if (Math.abs(y-upper*rise)<0.075) markFloor(upper);
   locationLabel.textContent=onStairs?'階段':`${floor+1}階`;
@@ -2325,6 +2328,7 @@ function waitForRouteDoor(next) {
 function followRoute(dt) {
   if (route.length) {
     const next=route[0];
+    const x=camera.position.x/unit,z=camera.position.z/unit;
     const dx=next.x*unit-camera.position.x, dz=next.y*unit-camera.position.z;
     const d=Math.hypot(dx,dz);
     const turn=routeFacing&&d>0.015?turnTowards(routeHeading(),dt):0;
@@ -2342,6 +2346,7 @@ function followRoute(dt) {
       camera.position.x+=dx*step/d;
       camera.position.z+=dz*step/d;
     }
+    recordPassage(x,z,camera.position.x/unit,camera.position.z/unit);
     if(floor===0)camera.position.y=eye+entryHeight(camera.position.x/unit,camera.position.z/unit);
   } else if (autoStair) {
     const stair=autoStair;
@@ -2379,6 +2384,7 @@ function tapSurface(event) {
     const cross=door.dir==='h'?camera.position.z/unit:camera.position.x/unit;
     const length=door.dir==='h'?camera.position.x/unit:camera.position.z/unit;
     if (closing && door.passage && Math.abs(cross-door.fixed)<7 && length>door.start-3 && length<door.end+3) return;
+    if(door.closer){door.closer.delay=null;door.closer.closing=false;}
     door.target=closing?0:1;
     if (door.partner) door.partner.target=door.target;
     const arrival=door.enter;
@@ -2710,11 +2716,42 @@ function daylightReflections() {
   return texture;
 }
 
+// Only physical steps count. Room jumps and photo views never arm a closer.
+function recordPassage(x,z,nx,nz){
+  if(floor!==0)return;
+  for(const d of closers){
+    if(d.target && doorFraction(d,x,z,{x:nx,y:nz})!==null)d.closer.delay=2;
+  }
+}
+
+function updateClosers(dt){
+  for(const d of closers){
+    const c=d.closer;
+    if(c.delay===null&&!c.closing)continue;
+    const x=camera.position.x/unit,z=camera.position.z/unit;
+    const across=(d.dir==='h'?z:x)-d.fixed;
+    const along=d.dir==='h'?x:z;
+    // Both leaves swing toward positive plan coordinates.
+    const occupied=floor===0&&along>d.start-6&&along<d.end+6&&across>-7&&across<d.width+6;
+    if(c.closing){
+      if(d.amount===0){c.closing=false;continue;}
+      if(occupied||d.target){d.target=1;c.closing=false;c.delay=2;}
+    }else if(!d.target){
+      c.delay=null;
+    }else if(occupied){
+      c.delay=2;
+    }else if((c.delay-=dt)<=0){
+      c.delay=null;c.closing=true;d.target=0;
+    }
+  }
+}
+
 function advanceDoors(dt) {
+  updateClosers(dt);
   let animated=false;
   for (const door of doors) if (door.amount!==door.target) {
     const difference=door.target-door.amount;
-    door.amount+=Math.sign(difference)*Math.min(Math.abs(difference),dt*(door.sash?2.52:door.shoe?1.75:door.label.includes('玄関')?1.45:2.9));
+    door.amount+=Math.sign(difference)*Math.min(Math.abs(difference),dt*(door.closer?.closing?1/1.35:door.sash?2.52:door.shoe?1.75:door.label.includes('玄関')?1.45:2.9));
     positionDoor(door);
     animated=true;
   }
