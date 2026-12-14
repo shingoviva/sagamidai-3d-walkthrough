@@ -63,54 +63,62 @@ function material(color, options = {}) {
   return new THREE.MeshStandardMaterial({color, roughness: 0.8, envMapIntensity:0.18, ...options});
 }
 
-function woodTexture() {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d');
-  let seed = 41;
-  const rand = () => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
-  for (let plank = 0; plank < 8; plank++) {
-    const x = plank * 32;
-    const tone = 79 + rand() * 6;
-    ctx.fillStyle = `hsl(34 38% ${tone}%)`;
-    ctx.fillRect(x, 0, 32, 512);
-    ctx.fillStyle = '#543e301f';
-    ctx.fillRect(x, 0, 1, 512);
-    for (const joint of [(plank*109)%512,(plank*109+229+plank%3*21)%512]) {
-      ctx.fillRect(x,joint,32,1);
-      ctx.fillStyle='#fff9df29';
-      ctx.fillRect(x,joint+1,32,1);
-      ctx.fillStyle='#543e301f';
-    }
-    for (let line = 0; line < 46; line++) {
-      const start = x + 2 + rand() * 28;
-      ctx.strokeStyle = line % 2 ? '#4830190c' : '#fff5d019';
-      ctx.beginPath();
-      ctx.moveTo(start, 0);
-      ctx.bezierCurveTo(start + 2, 160, start - 2, 355, start, 512);
-      ctx.stroke();
-    }
+const textureJobs=[],surfaces={},reflective=new Set();
+const loader=new THREE.TextureLoader();
+const referenceWhite=new THREE.Color('#d8d8d8');
+for(const [key,set] of Object.entries(surfaceMaps)){
+  const entry=surfaces[key]={};
+  for(const channel of ['color','normal','rough']){
+    textureJobs.push(new Promise(resolve=>{
+      const tex=loader.load(set[channel],()=>resolve(true),()=>{
+        console.warn('Material map unavailable',key,channel);
+        const c=document.createElement('canvas');
+        c.width=c.height=1;
+        const ctx=c.getContext('2d');
+        ctx.fillStyle={color:'#d8d8d8',normal:'#8080ff',rough:'#c0c0c0'}[channel];
+        ctx.fillRect(0,0,1,1);
+        tex.image=c; tex.needsUpdate=true; resolve(false);
+      });
+      tex.name=set.source+' '+channel;
+      tex.wrapS=tex.wrapT=THREE.RepeatWrapping;
+      tex.colorSpace=channel==='color'?THREE.SRGBColorSpace:THREE.NoColorSpace;
+      tex.anisotropy=4;
+      entry[channel]=tex;
+    }));
   }
-  // Cathedral figure and fine pores follow the grain of each board.
-  const image=ctx.getImageData(0,0,256,512);
-  for(let x=0;x<256;x++) for(let y=0;y<512;y++){
-    const t=y*Math.PI/256, board=Math.floor(x/32);
-    const spread=x%32-15+4*Math.sin(t+board)+1.7*Math.sin(3*t+board);
-    const ring=Math.sqrt(spread*spread+44*(1+Math.cos(t+board*3)))+0.19*Math.sin(t*9+x*0.32);
-    const grain=2.9*Math.sin(ring*2.8)+1.8*Math.sin(ring*6.2)+6*(rand()-0.5);
-    const i=(256*y+x)*4;
-    for(let k=0;k<3;k++) image.data[i+k]+=grain;
+}
+function finish(name,options={}){
+  const f=finishes[name],maps=surfaces[f.map];
+  const base=new THREE.Color(f.base);
+  const props={color:base,metalness:f.metal||0,roughness:f.rough,envMapIntensity:f.metal?1.12:.18};
+  if(maps){
+    // Texture modulation is centered at 216 sRGB and 192/255 roughness.
+    base.multiplyScalar(1/referenceWhite.r);
+    Object.assign(props,{map:maps.color,normalMap:maps.normal,normalScale:new THREE.Vector2(f.relief,f.relief),
+      roughnessMap:maps.rough,roughness:f.rough*255/192});
   }
-  ctx.putImageData(image,0,0);
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.anisotropy = 8;
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-  return texture;
+  if(f.opacity) Object.assign(props,{transparent:true,opacity:f.opacity,depthWrite:false});
+  const physical=f.ior||f.coat;
+  if(physical) Object.assign(props,{ior:f.ior||1.5,clearcoat:f.coat||0,clearcoatRoughness:f.polish||0});
+  const mat=new (physical?THREE.MeshPhysicalMaterial:THREE.MeshStandardMaterial)({...props,...options});
+  mat.name=name;
+  mat.userData.size=f.size;
+  if(f.metal||f.coat||f.ior) {
+    reflective.add(mat);
+    if(!f.metal) mat.envMapIntensity=f.opacity ? .54 : .32;
+  }
+  if(!f.opacity) roomShading(mat,name==='wallpaper');
+  else if(f.ior){
+    // Preserve transparency at normal incidence, increase reflection near grazing angles.
+    mat.onBeforeCompile=shader=>{
+      shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
+        float grazing=pow(1.0-clamp(abs(dot(normal,normalize(vViewPosition))),0.,1.),5.);
+        diffuseColor.a=mix(diffuseColor.a,1.,grazing);
+        #include <opaque_fragment>
+      `);
+    };
+  }
+  return mat;
 }
 
 function grain(color, variation, weave = false) {
@@ -267,6 +275,9 @@ function buildTransport(f){
     dirs.push([0.115*r*Math.cos(angle)/sx,0.115*v/sy,0.115*r*Math.sin(angle)/sz]);
   }
   // Short-range occlusion, independent of the time of day.
+  const reflectance=key=>new THREE.Color(finishes[key].base).toArray();
+  const albedos={wall:reflectance('wallpaper'),ceiling:reflectance('ceiling'),wood:reflectance('flooring'),
+    tile:reflectance('wetFloor'),tatami:reflectance('reed'),panel:reflectance('greyPanel'),door:reflectance('walnut')};
   const faces=[];
   for(let k=0;k<air.length;k++){
     const i=air[k],x=points[3*k],y=points[3*k+1],z=points[3*k+2];
@@ -280,7 +291,12 @@ function buildTransport(f){
     giBytes[4*(f*giSize+i)+3]=Math.round(255*proximity/dirs.length);
     for(const [offset,nx,ny,nz] of [[-1,1,0,0],[1,-1,0,0],[-giW,0,0,1],[giW,0,0,-1],[-giLayer,0,1,0],[giLayer,0,-1,0]]){
       const kind=solid[i+offset]??1;
-      if(kind&&kind<3) faces.push({i,x,y,z,nx,ny,nz,albedo:kind===2?[0.32,0.22,0.15]:ny===1?[0.64,0.45,0.29]:[0.78,0.76,0.73]});
+      if(kind&&kind<3){
+        const floorMat=ny===1&&house.floors[f].find(([,a,b,c,d])=>x*sx/unit>=a&&x*sx/unit<=c&&z*sz/unit>=b&&z*sz/unit<=d);
+        const albedo=kind===2?(f===0&&z*sz/unit>62?albedos.panel:albedos.door):
+          ny===1?(albedos[floorMat?.[0]]||albedos.wood):ny===-1?albedos.ceiling:albedos.wall;
+        faces.push({i,x,y,z,nx,ny,nz,albedo});
+      }
     }
   }
   // Keep filtering on the room side of each partition. This suppresses
@@ -352,12 +368,14 @@ function updateGI(sun,power,color){
 const lightAtlas=daylightAtlas();
 const indirectStrength={value:1};
 const indirectTint={value:new THREE.Color('#ffe1be')};
-const plaster = grain([237,234,229],9);
-const plasterRelief = grain([127,127,127],28);
-plasterRelief.colorSpace=THREE.NoColorSpace;
-
 function roomShading(mat, baseboard = false) {
   mat.onBeforeCompile=shader=>{
+    shader.uniforms.surfaceContrast={value:finishes[mat.name]?.contrast??1};
+    shader.fragmentShader='uniform float surfaceContrast;\n'+shader.fragmentShader.replace('#include <map_fragment>',`
+      vec3 untinted=diffuseColor.rgb*0.687;
+      #include <map_fragment>
+      diffuseColor.rgb=mix(untinted,diffuseColor.rgb,surfaceContrast);
+    `);
     shader.uniforms.giField={value:giTexture};
     shader.uniforms.atlas={value:lightAtlas};
     shader.uniforms.houseBounce=indirectStrength;
@@ -390,7 +408,7 @@ diffuseColor.rgb=mix(diffuseColor.rgb,woodEdge*0.31,crown);
 float plasterCloud=sin(vHousePosition.x*4.1+sin(vHousePosition.z*7.0))*sin(wallY*7.0+vHousePosition.z*3.0);
 diffuseColor.rgb*=1.0+plasterCloud*0.016*(1.0-board);
 `);
-    shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
+    shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_end>',`
 vec2 planPos=vHousePosition.xz/0.03832;
 float level=floor((vHousePosition.y+0.002)/2.7);
 float h=mod(vHousePosition.y+0.002,2.7);
@@ -414,31 +432,30 @@ float daylightGain=houseBounce*sky;
 vec3 indirect=mix(houseTint,vec3(0.93,0.97,1.0),smoothstep(0.0,1.8,h));
 vec4 giBounce=sampleGI(vHousePosition,worldN,level);
 ao*=1.0-0.42*smoothstep(0.22,0.85,giBounce.a);
-outgoingLight=ao*(outgoingLight*(0.53+sky*0.54)+diffuseColor.rgb*
-  (indirect*(0.018+daylightGain*0.43)+houseTint*0.047*exp(-h*1.25)+giBounce.rgb*0.77));
-#include <opaque_fragment>
+// Feed irradiance to the material BRDF. The sun, metal reflections and
+// clearcoat keep their own directional response, independent of ambient AO.
+irradiance*=0.53+sky*0.54;
+irradiance+=PI*(indirect*(0.018+daylightGain*0.43)+houseTint*0.047*exp(-h*1.25)+giBounce.rgb*0.77);
+#include <lights_fragment_end>
+reflectedLight.indirectDiffuse*=ao;
+reflectedLight.indirectSpecular*=mix(ao,1.0,0.42);
 `);
   };
   mat.customProgramCacheKey=()=>baseboard?'house-plaster':'house-bounce';
 }
 
-const timber = woodTexture();
-const floorRoughness=grain([221,221,221],24,true);
-floorRoughness.colorSpace=THREE.NoColorSpace;
+const weave=grain([128,128,128],32,true);
+weave.colorSpace=THREE.NoColorSpace;
 const mats = {
-  wall:material('#ffffff',{map:plaster,bumpMap:plasterRelief,bumpScale:0.0034,side:THREE.DoubleSide}), ceiling:material('#ffffff',{map:grain([242,240,235],6),side:THREE.DoubleSide}), trim:material('#4b352c'),
-  frame:material('#272526',{metalness:0.25}), wood:material('#fff7ed',{map:timber,roughnessMap:floorRoughness,roughness:0.47,envMapIntensity:0.29,bumpMap:timber,bumpScale:0.0014}),
-  tile:material('#ffffff',{map:grain([181,174,166],15)}), outside:material('#f2f0ed',{map:grain([181,182,177],25),bumpMap:plasterRelief,bumpScale:0.004}), tatami:material('#ffffff',{map:grain([162,160,121],23,true)}),
-  tatamiEdge:material('#444e3c'), exterior:material('#e2ded5'), roof:material('#434b50'),
-  white:material('#fffdf9'), cabinet:material('#504943'), fabric:material('#99928a'),
-  pane:material('#b7d7e2',{transparent:true,opacity:0.13,roughness:0.15,depthWrite:false}),
-  frost:material('#b8ced8',{transparent:true,opacity:0.55,roughness:0.8,depthWrite:false}),
-  shoji:material('#e5dfce',{transparent:true,opacity:0.78,roughness:0.92,depthWrite:false,
-                          emissive:'#a0947b',emissiveIntensity:0.13})
+  wall:finish('wallpaper',{side:THREE.DoubleSide}),ceiling:finish('ceiling',{side:THREE.DoubleSide}),
+  trim:finish('rail'),frame:finish('sash'),wood:finish('flooring'),
+  tile:finish('wetFloor'),entry:finish('entryTile'),outside:finish('balcony'),
+  tatami:finish('reed',{map:grain([236,235,223],20,true),bumpMap:weave,bumpScale:.002}),
+  tatamiEdge:material('#444e3c'),exterior:material('#e2ded5'),roof:material('#434b50'),
+  white:finish('sheet'),cabinet:finish('greyPanel'),fabric:material('#99928a'),
+  pane:finish('glazing'),frost:finish('obscure'),
+  shoji:finish('screen',{emissive:'#a0947b',emissiveIntensity:0.13})
 };
-
-roomShading(mats.wall,true);
-for (const mat of [mats.wood,mats.tile,mats.tatami,mats.ceiling]) roomShading(mat);
 
 // Micro-bevels catch highlights along timber, metal and worktop edges.
 function easedBox(w,h,d,r) {
@@ -482,12 +499,16 @@ function box(x1, z1, x2, z2, y1, y2, mat, casts = true) {
     const repeats = [[depth,y2-y1],[depth,y2-y1],[width,depth],[width,depth],[width,y2-y1],[width,y2-y1]];
     for (let face=0;face<6;face++) {
       const [u,v]=repeats[face];
-      const proportions=mat===mats.wood ? [0.85,2.4] : mat===mats.wall ? [0.235,0.235] : [0.44,0.44];
+      const proportions=mat.userData.size||[.44,.44];
       const count=uv.count/6;
       for (let i=face*count;i<(face+1)*count;i++) {
-        const floorFinish=face===2&&mat===mats.wood&&Math.abs(y2-y1-0.19)<0.0001;
-        uv.setXY(i,(uv.getX(i)*u+(floorFinish?x1*unit:0))/proportions[0],
-                   (uv.getY(i)*v-(floorFinish?z2*unit:0))/proportions[1]);
+        const floorFinish=(face===2&&Math.abs(y2-y1-0.19)<0.0001)||(face===3&&mat===mats.ceiling);
+        const continuous=mat.name==='counter'||mat.name==='greyPanel';
+        const offsetU=continuous?(face<2?z1:x1)*unit:floorFinish?x1*unit:0;
+        const offsetV=continuous&&face!==2&&face!==3?y1:(floorFinish||continuous)?-z2*unit:0;
+        const a=uv.getX(i)*u+offsetU,b=uv.getY(i)*v+offsetV;
+        if(mat.name==='stair') uv.setXY(i,-b/proportions[0],a/proportions[1]);
+        else uv.setXY(i,a/proportions[0],b/proportions[1]);
       }
     }
   }
@@ -580,7 +601,7 @@ function plasterShell(wallVolumes){
         q[(k+1)%3]+=s; q[(k+2)%3]+=t;
         const [x,y,z]=q.map((n,j)=>axes[j][n]);
         pos.push(x,y,z);
-        uv.push((k===0?z:x)/0.235,(k===1?z:y)/0.235);
+        uv.push((k===0?z:x)/finishes.wallpaper.size[0],(k===1?z:y)/finishes.wallpaper.size[1]);
       }
       for(const j of sign>0?[0,1,2,0,2,3]:[0,2,1,0,3,2]) index.push(base+j);
     }
@@ -650,11 +671,11 @@ function addWall(f,[x1,z1,x2,z2]) {
   } else wallHit(f,dir,fixed,start,end);
 }
 
-const balconyGlass=material('#c0cecb',{roughness:0.43,transparent:true,opacity:0.86,depthWrite:false});
+const balconyGlass=finish('obscure',{opacity:0.86});
 for (let f=0;f<3;f++) {
   const base = f*rise;
   for (const [finish,x1,z1,x2,z2] of house.floors[f]) {
-    const slab=box(x1,z1,x2,z2,base-0.19,base,mats[finish]);
+    const slab=box(x1,z1,x2,z2,base-0.19,base,f===0&&finish==='tile'&&z1===221?mats.entry:mats[finish]);
     slab.userData.targetFloor=f;
     floorTargets.push(slab);
     if(f===0&&x1===96&&z1===62){
@@ -687,7 +708,7 @@ for (let f=0;f<3;f++) {
   }
 }
 
-const treadFinish=mats.wood.clone();
+const treadFinish=finish('stair');
 treadFinish.userData.bevel=0.004;
 // Ceilings continue above the void and top landing independently of the floor cutouts.
 box(96,85,121,135,rise+ceiling,2*rise-0.19,mats.ceiling);
@@ -699,8 +720,8 @@ box(1.6,109,21,129.5,rise,rise+0.085,mats.wood);
 box(1.5,108.6,21,109.5,rise,rise+0.09,mats.trim);
 collisions[1].push([0,109,22,131]);
 const flights = [[135,85],[135,77]];
-const stairTrim=material('#533a2b',{map:timber,roughness:0.55});
-const stairRiser=material('#eddbc6',{map:timber,roughness:0.59});
+const stairTrim=finish('rail');
+const stairRiser=finish('stair');
 
 function stairBeam(x,a,b,width,depth,mat) {
   const start=new THREE.Vector3(x*unit,a[0],a[1]*unit);
@@ -795,12 +816,9 @@ for (let f=0;f<flights.length;f++) {
 
 // Fittings and finishes observed in the listing photos.
 box(0,0,146,191,3*rise,3*rise+0.15,mats.roof);
-const stoneRelief=grain([133,133,133],34);
-stoneRelief.colorSpace=THREE.NoColorSpace;
-const cabinetStone=material('#ffffff',{map:grain([126,124,119],26),bumpMap:stoneRelief,
-  bumpScale:0.004,roughness:0.58,envMapIntensity:0.31});
-const worktop=material('#f4f3ee',{roughness:0.40,envMapIntensity:0.4});
-const hood=material('#d4d6d4',{roughness:0.38,metalness:0.28,envMapIntensity:0.50});
+const cabinetStone=mats.cabinet;
+const worktop=finish('counter');
+const hood=finish('hood');
 worktop.userData.bevel=0.0015;
 hood.userData.bevel=0.002;
 box(1.2,113,64.5,131,0,0.038,mats.trim);
@@ -811,7 +829,7 @@ for(const [a,b,c,d] of [[1,112,34,132],[58,112,65,132],[34,112,58,114],[34,129,5
 for(const [a,b,c,d] of [[0.75,111.4,34,130.15],[58,111.4,66.5,130.15],[34,111.4,58,114],[34,129,58,130.15]])
   box(a,b,c,d,0.86,0.9,worktop);
 box(25,130.8,68,133.2,0.012,1.095,mats.wall);
-box(24.75,130.2,68.3,134.22,1.095,1.138,mats.wood);
+box(24.75,130.2,68.3,134.22,1.095,1.138,treadFinish);
 collisions[0].push([1,111.4,66.5,132],[25,130.8,68,133.2],[3,63,69,79]);
 box(4,114,26,129,0.905,0.925,mats.frame);
 box(3,64,69,78,0.038,0.83,cabinetStone);
@@ -835,7 +853,7 @@ for(const [f,x,z] of [[0,48,165],[0,105,221],[0,48,88],[0,26,227],[0,108,24],[0,
   box(x-0.54,z-0.54,x+0.54,z+0.54,y-0.068,y-0.026,mats.white);
   oval(x,z,y-0.085,0.034,0.043,0.034,ceilingLight);
 }
-const shoeOak=material('#e3c69f',{map:timber,roughness:0.46});
+const shoeOak=finish('paleOak');
 shoeOak.userData.bevel=0.002;
 for(const [bottom,top] of [[0.12,0.98],[1.83,2.42]]){
   box(1.6,198,10.5,233,bottom,top,shoeOak);
@@ -846,12 +864,12 @@ for(const [bottom,top] of [[0.12,0.98],[1.83,2.42]]){
 }
 box(1.6,197.8,11.55,233.2,0.98,1.011,worktop);
 collisions[0].push([1,198,11.5,233]);
-const walnut=material('#5a3b2c',{map:timber,roughness:0.63});
+const walnut=finish('walnut');
 const closetBack=material('#ece7dd');
-const porcelain=material('#faf8f2',{roughness:0.24,envMapIntensity:0.42});
-const metal=material('#c9ccca',{metalness:0.68,roughness:0.29,envMapIntensity:0.58});
+const porcelain=finish('ceramic');
+const metal=finish('chrome');
 metal.userData.bevel=0.003;
-const steelSink=material('#b2b7ba',{roughness:0.26,metalness:0.76,side:THREE.DoubleSide});
+const steelSink=finish('stainless',{side:THREE.DoubleSide});
 basin([[33.4,113.4,58.6,129.6,0.5,0.903],[34.4,114.5,57.6,126.7,1.7,0.908],
        [35,115,57,126,2,0.88],[35.6,115.7,56.4,125.4,2.3,0.735],
        [36.4,116.5,55.6,124.6,2,0.716]],steelSink);
@@ -878,10 +896,9 @@ for(const y of [0.318,0.578]) {
   box(4,78.28,61,78.57,y,y+0.013,metal);
   box(3,111.39,64,111.68,y,y+0.013,metal);
 }
-const bathAccent=material('#ffffff',{map:grain([104,100,96],23,true),roughness:0.43});
-const bathAluminum=material('#c7c5bd',{metalness:0.62,roughness:0.31,envMapIntensity:0.56});
-const bathGlass=material('#f1e2bf',{roughness:0.78,transparent:true,opacity:0.86,depthWrite:false,
-    emissive:'#ae925b',emissiveIntensity:0.12});
+const bathAccent=finish('bathPanel');
+const bathAluminum=finish('aluminum');
+const bathGlass=finish('acrylic');
 function planarMirror(name,x,y,z,width,height,angle=0) {
   const compact=window.matchMedia('(max-width: 660px)').matches;
   const mirror=new THREE.Reflector(new THREE.PlaneGeometry(width*unit,height),{
@@ -897,9 +914,9 @@ function planarMirror(name,x,y,z,width,height,angle=0) {
   scene.add(mirror);
   return mirror;
 }
-const doorWood=material('#78543b',{map:timber,roughness:0.58});
+const doorWood=finish('walnut');
 doorWood.userData.bevel=0.0018;
-const jamb=material('#49392d');
+const jamb=finish('rail');
 
 function oval(x,z,height,width,thickness,depth,mat) {
   const mesh=new THREE.Mesh(new THREE.SphereGeometry(1,28,16),mat);
@@ -1129,6 +1146,12 @@ function basin(rings,mat) {
   for (let i=1;i<size-1;i++) indices.push(last,last+i+1,last+i);
   const geo=new THREE.BufferGeometry();
   geo.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+  // Continuous brushed finish around the sink lip and down the basin.
+  const uv=[],scale=mat.userData.size?.[0]||1;
+  for(let i=0;i<vertices.length;i+=3){
+    uv.push(vertices[i]/scale,(vertices[i+2]+vertices[i+1]*0.36)/scale);
+  }
+  geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
   geo.setIndex(indices);
   geo.computeVertexNormals();
   const mesh=new THREE.Mesh(geo,mat);
@@ -1143,9 +1166,9 @@ function pipe(points,radius,mat) {
   scene.add(mesh);
 }
 
-const enamel=material('#f8f6ee',{roughness:0.25,side:THREE.DoubleSide,envMapIntensity:0.49});
-const bathWhite=material('#eeede7',{roughness:0.44,envMapIntensity:0.3});
-const warmFrost=material('#94b5d0',{roughness:0.53,transparent:true,opacity:0.36,depthWrite:false});
+const enamel=finish('resin',{side:THREE.DoubleSide});
+const bathWhite=finish('sheet');
+const warmFrost=finish('obscure',{opacity:0.36});
 basin([
   [2.2,2.8,44,29.8,3.1,0.104], [2.2,2.8,44,29.8,3.1,0.555],
   [3.1,3.8,43.1,28.9,3.5,0.583], [5.3,5.7,40.9,26.9,5.1,0.576],
@@ -1170,6 +1193,21 @@ pipe([[16,0.88,3.6],[16,0.96,3.2],[27,0.96,3.2],[27,0.88,3.6]],0.014,metal);
 box(9.5,47.7,15.5,53.1,0.006,0.016,bathWhite);
 for (let x=10;x<=15;x+=0.8) box(x,48.5,x+0.28,52.3,0.017,0.019,metal,false);
 box(8,37,21,43,2.39,2.429,ceilingLight);
+// Local fittings in the photographed service rooms. Intensities are estimates
+// in scene exposure units, with inverse-square falloff and bounded throw.
+function fixture(x,z,targetX,targetZ,power,angle,tint){
+  const light=new THREE.SpotLight(tint,power,3.15,angle,0.74,2);
+  light.position.set(x*unit,2.29,z*unit);
+  light.target.position.set(targetX*unit,0.68,targetZ*unit);
+  light.castShadow=true;
+  light.shadow.mapSize.set(512,512);
+  Object.assign(light.shadow.camera,{near:.05,far:3.15});
+  light.shadow.bias=-0.00025;
+  light.shadow.normalBias=.009;
+  scene.add(light,light.target);
+}
+fixture(14.5,40,24,23,5.2,1.04,'#fff1dd');
+fixture(48,88,42,112,3.8,1.00,'#fff6e9');
 box(28,42,39,51,2.40,2.431,bathWhite);
 for (let x=29;x<38;x+=1.05) box(x,43,x+0.48,50,2.395,2.403,mats.frame,false);
 for (const [x,u] of [[6.1,24.2],[26.0,44.8]]) {
@@ -1191,10 +1229,12 @@ wireGeo.setAttribute('position',new THREE.Float32BufferAttribute(paneWire,3));
 scene.add(new THREE.LineSegments(wireGeo,new THREE.LineBasicMaterial({color:'#748899',transparent:true,opacity:0.31})));
 collisions[0].push([2,1,44,30]);
 
+const vanityFinish=finish('greyPanel');
+vanityFinish.color.multiplyScalar(1.40);
 // The first-floor vanity has a lit three-panel mirror, a white bowl and gray fronts.
 for (const [f,x,z,width] of [[0,47,3,27],[1,98,3,17]]) {
   const y=f*rise;
-  const front=f===0?cabinetStone:doorWood;
+  const front=f===0?vanityFinish:doorWood;
   const center=x+width/2;
   box(x,z,x+width,z+13,y+0.026,y+0.774,front);
   box(x+0.55,z+12.78,x+width-0.55,z+13.22,y+0.09,y+0.758,front);
@@ -1316,6 +1356,7 @@ const lightStates = {
   cloud: [12,'#dae8ff',0.18,'#d1deec',1.55,0.44]
 };
 function setLight(mode) {
+  reflectionRevision++;
   const [hour,sunColor,sunPower,skyColor,skyPower,fill] = lightStates[mode];
   const sun=solarVector(hour);
   daylight.position.copy(daylight.target.position).addScaledVector(sun,30);
@@ -1930,6 +1971,37 @@ function installControls() {
   document.querySelector('#light').addEventListener('change',event=>{setLight(event.target.value); dismissMobilePanel(); event.target.blur();});
 }
 
+// Capture only at rest. The fallback sky remains active during capture so a
+// probe never samples its own render target. Share one filtered cubemap.
+let captureRoom=null,reflectionRevision=0;
+function configureProbe(){
+  if(!renderer.capabilities.isWebGL2||!renderer.extensions.has('EXT_color_buffer_float')) return;
+  const size=mobileUi.matches?64:128;
+  const target=new THREE.WebGLCubeRenderTarget(size,{type:THREE.HalfFloatType,depthBuffer:true});
+  const probe=new THREE.CubeCamera(.065,43,target);
+  const pmrem=new THREE.PMREMGenerator(renderer);
+  const mirrors=scene.children.filter(o=>o.isReflector);
+  const lastPosition=new THREE.Vector3(Infinity,Infinity,Infinity);
+  let filtered=null,revision=-1;
+  captureRoom=()=>{
+    if(revision===reflectionRevision&&camera.position.distanceToSquared(lastPosition)<1.0) return false;
+    const prior=mirrors.map(m=>m.visible);
+    for(const m of mirrors) m.visible=false;
+    for(const m of reflective) m.envMap=null;
+    try{
+      probe.position.copy(camera.position);
+      probe.update(renderer,scene);
+      filtered=pmrem.fromCubemap(target.texture,filtered);
+      revision=reflectionRevision;
+      lastPosition.copy(camera.position);
+    } finally {
+      for(const [i,m] of mirrors.entries()) m.visible=prior[i];
+      for(const m of reflective) m.envMap=filtered?.texture??null;
+    }
+    return true;
+  };
+}
+
 function daylightReflections() {
   const sky=document.createElement('canvas');
   sky.width=256;
@@ -1978,6 +2050,7 @@ function start() {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.65));
   renderer.outputColorSpace=THREE.SRGBColorSpace;
   scene.environment=daylightReflections();
+  configureProbe();
   if (!renderer.extensions.has('EXT_color_buffer_float') &&
       !renderer.extensions.has('EXT_color_buffer_half_float')) {
     for (const object of scene.children) if (object.isReflector) {
@@ -2022,7 +2095,7 @@ function start() {
   go(0,rooms[0].length-1);
   locationLabel.textContent='玄関ポーチ · 扉をタップ';
   let last=performance.now();
-  let previousFrame="";
+  let previousFrame="",probeAfter=Infinity;
   renderer.setAnimationLoop(now=>{
     const dt=Math.min((now-last)/1000,0.04);
     if (route.length||autoStair) followRoute(dt); else move(dt);
@@ -2030,7 +2103,15 @@ function start() {
     last=now;
     const frame=[camera.position.x,camera.position.y,camera.position.z,yaw,pitch,camera.fov,camera.aspect].join(',');
     const animated=advanceDoors(dt);
-    if (animated) renderer.shadowMap.needsUpdate=true;
+    if (animated) {
+      reflectionRevision++;
+      renderer.shadowMap.needsUpdate=true;
+    }
+    if(frame!==previousFrame||renderer.shadowMap.needsUpdate) probeAfter=now+420;
+    if(captureRoom&&now>=probeAfter&&!pointers.size&&!route.length&&!autoStair){
+      probeAfter=Infinity;
+      if(captureRoom()) previousFrame='';
+    }
     if (frame!==previousFrame || renderer.shadowMap.needsUpdate) {
       renderer.render(scene,camera);
       previousFrame=frame;
@@ -2044,8 +2125,8 @@ function start() {
 }
 
 // Give the initial HTML loading screen a paint before starting WebGL.
-requestAnimationFrame(()=>requestAnimationFrame(()=>{
-  try { start(); }
+requestAnimationFrame(()=>requestAnimationFrame(async()=>{
+  try { await Promise.all(textureJobs); start(); }
   catch (error) {
     console.error(error);
     window.sagamidaiLoading?.fail();
