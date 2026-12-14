@@ -281,3 +281,67 @@ function fusumaPull(parent,door,x,y,z){
   fitting(g,new THREE.TorusGeometry(.025,.0018,6,28),pantryEdge,x,y,z-.003);
   combineFittings(g,door);parent.add(g);
 }
+
+// Stair-specific contact shading. Each tread and riser is already a separate
+// raycast target. Local distances in metres avoid a repeated texture seam.
+function stairSurface(mesh,index,riser){
+  const g=mesh.geometry,uv=g.attributes.uv,p=g.attributes.position;
+  g.computeBoundingBox();
+  const back=g.boundingBox.min.z,offset=(index*.381966)%1;
+  const edges=[];
+  for(let i=0;i<p.count;i++){
+    uv.setXY(i,uv.getX(i)+offset,uv.getY(i)+offset*.31);
+    const contact=riser?g.boundingBox.max.y-p.getY(i):p.getZ(i)-back;
+    const side=Math.min(p.getX(i)-g.boundingBox.min.x,g.boundingBox.max.x-p.getX(i));
+    edges.push(contact,side);
+  }
+  g.setAttribute('stepEdge',new THREE.Float32BufferAttribute(edges,2));
+}
+function stairLight(mat,riser){
+  const original=mat.onBeforeCompile;
+  mat.customProgramCacheKey=()=>riser?'step-face':'step-top';
+  mat.onBeforeCompile=shader=>{
+    original(shader);
+    shader.vertexShader='attribute vec2 stepEdge;varying vec2 joint;\n'+shader.vertexShader.replace(
+      '#include <begin_vertex>','#include <begin_vertex>\njoint=stepEdge;');
+    shader.fragmentShader='varying vec2 joint;\n'+shader.fragmentShader.replace(
+      'reflectedLight.indirectDiffuse*=ao;',`
+        float contactShade=1.-${riser?'.51':'.38'}*exp(-joint.x*66.)-.16*exp(-joint.y*43.);
+        reflectedLight.indirectDiffuse*=ao*contactShade;
+      `);
+  };
+}
+
+function wallHandrail(base,start,end){
+  const railX=142.65*unit,wallX=144.5*unit;
+  const elevation=z=>base+.82+(start-z)/(start-end)*rise;
+  const low=start-1.25,high=end+1.35;
+  const fittings=new THREE.Group();
+  scene.add(fittings);
+  const bronze=finish('aluminum',{color:'#9b8a73',roughness:.39});
+  const rod=(from,to,r,mat)=>{
+    const v=to.clone().sub(from),len=v.length();
+    const geo=new THREE.CylinderGeometry(r,r,len,16);
+    const uv=geo.attributes.uv;
+    for(let i=0;i<uv.count;i++)uv.setXY(i,uv.getX(i)*.19,uv.getY(i)*len/1.8);
+    const m=fitting(fittings,geo,mat,...from.clone().lerp(to,.5).toArray());
+    m.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),v.normalize());
+  };
+  const onRail=z=>new THREE.Vector3(railX,elevation(z),z*unit);
+  rod(onRail(low),onRail(high),.0195,stairTrim);
+  for(const z of [low,high]){
+    fitting(fittings,new THREE.SphereGeometry(.0196,14,10),stairTrim,...onRail(z).toArray());
+  }
+  // First bracket below the glazing, middle and last above the sill opening.
+  for(const z of [start-2.2,end+20,end+3.3]){
+    const h=elevation(z),d=z*unit;
+    spindle(fittings,bronze,wallX-.004,h-.068,d,.032,.011,'x');
+    spindle(fittings,bronze,(wallX+railX)/2,h-.068,d,.009,wallX-railX,'x');
+    spindle(fittings,bronze,railX,h-.043,d,.009,.059);
+    for(const s of [-1,1])
+      spindle(fittings,mats.frame,wallX-.0105,h-.068,d+s*.021,.003,.003,'x');
+    rod(onRail(z-.54),onRail(z+.54),.021,bronze);
+  }
+  combineFittings(fittings);
+  for(const m of fittings.children)m.raycast=()=>{};
+}

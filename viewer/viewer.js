@@ -116,7 +116,7 @@ function finish(name,options={}){
   if(!f.opacity) roomShading(mat,name==='wallpaper');
   else if(f.ior){
     const clear=name==='glazing';
-    mat.customProgramCacheKey=()=>clear?'clear-sheet-v2':mat.userData.wired?'wired-frost':mat.userData.diffuser?'satin-pane':'diffusing-sheet';
+    mat.customProgramCacheKey=()=>clear?'clear-sheet-v2':mat.userData.wired?'wired-frost':mat.userData.lites?'interior-lites':mat.userData.diffuser?'satin-pane':'diffusing-sheet';
     mat.onBeforeCompile=shader=>{
       const wired=mat.userData.wired,etched=wired||mat.userData.diffuser;
       if(etched){
@@ -160,6 +160,19 @@ function finish(name,options={}){
           outgoingLight=(.65*outgoingLight+.45*min(scatter,vec3(1.45))+
              vec3(.064,.084,.112))*(1.+(seed-.5)*.12*grainFade);
           diffuseColor.a=mix(diffuseColor.a,.99,grazing);
+          ${mat.userData.lites?`
+            // Satin glazing: the recessed perimeter receives less skylight.
+            float y=glassCoord.y+1.03;
+            float x=glassCoord.x;
+            float horizontal=min(abs(x)-.0165,.341-abs(x));
+            float vertical=min(min(abs(y-.57),abs(y-1.03)),abs(y-1.49));
+            float edge=min(horizontal,min(vertical-.02,min(y-.13,1.93-y)));
+            float shade=exp(-max(edge,0.)*54.);
+            float skyWash=smoothstep(.18,1.86,y);
+            outgoingLight*=mix(vec3(.69,.71,.72),vec3(1.19,1.22,1.23),skyWash)*(1.-.36*shade);
+            outgoingLight+=reflectedLight.indirectSpecular*1.45;
+            diffuseColor.a=mix(.79,.97,max(grazing,.69*shade));
+          `:''}
           ${wired?`
             // Embedded diagonal wires with pixel-footprint coverage.
             vec2 q=vec2(glassCoord.x+glassCoord.y,glassCoord.x-glassCoord.y)/.067;
@@ -732,6 +745,8 @@ mats.frost.userData.wired=true;
 mats.frost.opacity=.985;
 const satinGlass=finish('obscure',{opacity:.83,roughness:.48});
 satinGlass.userData.diffuser=true;
+const doorSatin=finish('obscure',{opacity:.82,roughness:.29,color:'#c6d1ca'});
+doorSatin.userData.diffuser=doorSatin.userData.lites=true;
 const paneThickness=.006/unit;
 // The wall union is closed. Only its far side should supply shadow depth.
 mats.wall.shadowSide=THREE.BackSide;
@@ -1065,6 +1080,10 @@ box(23,108.9,70.8,109.5,rise+2.27,rise+2.31,mats.trim);
 collisions[1].push([0,109,22,131]);
 const stairTrim=finish('rail');
 const stairRiser=finish('stair');
+const stepWood=finish('stair');
+stepWood.userData.bevel=.004;
+stairLight(stepWood,false);
+stairLight(stairRiser,true);
 
 function stairBeam(x,a,b,width,depth,mat) {
   const start=new THREE.Vector3(x*unit,a[0],a[1]*unit);
@@ -1104,14 +1123,16 @@ for (let f=0;f<flights.length;f++) {
     const near=start-stepZ*i;
     const far=near-stepZ;
     const top=base+(i+1)*stepY;
-    const tread=box(122,i===steps-1?end:far+0.02,145,near+0.17,top-0.036,top,treadFinish);
+    const tread=box(122,i===steps-1?end:far-.26,145,near+0.17,top-0.036,top,stepWood);
+    stairSurface(tread,i+f*steps,false);
     tread.userData.flight=f;
     stairTargets.push(tread);
     const riser=box(122.04,near-0.53,144.96,near-0.16,top-stepY-0.015,top-0.036,stairRiser);
+    stairSurface(riser,i+f*steps+7,true);
     riser.userData.flight=f;
     stairTargets.push(riser);
   }
-  const low=[base+0.95,start-3];
+  const low=[base+.868,start-.98];
   const high=[stepSurface(end+8)+0.87,end+8];
   if (f===0) {
     // Match the hall face at x=119.5 and carry the plinth to the first riser.
@@ -1120,6 +1141,10 @@ for (let f=0;f<flights.length;f++) {
                          [end,base+2.44],[start-1,base]],mats.ceiling);
     stairBeam(121.1,[base+0.15,start-0.6],[base+2.61,end+1],0.088,0.076,stairTrim);
     stairBeam(121.05,low,high,0.074,0.064,stairTrim);
+    // Full-height oak newel at the foot of the first flight.
+    box(119.56,start-2,122.03,start+.36,base,base+.897,stairTrim);
+    box(119.46,start-2.1,122.13,start+.46,base+.897,base+.915,stairTrim);
+    box(119.49,start-2.07,122.1,start+.43,base+.007,base+.063,stairTrim);
     for (let z=start-4;z>=end+10;z-=4.1) {
       const postTop=THREE.MathUtils.lerp(low[0],high[0],(low[1]-z)/(low[1]-high[1]));
       box(120.55,z-0.37,121.55,z+0.37,stepSurface(z)+0.034,postTop,stairTrim);
@@ -1147,13 +1172,7 @@ for (let f=0;f<flights.length;f++) {
       box(121.22,z-0.41,122.08,z+0.41,stepSurface(z),railTop(z),stairTrim);
     }
   }
-  const wallRailLow=[base+0.92,start-3];
-  stairBeam(143.3,wallRailLow,high,0.055,0.055,stairTrim);
-  for (const z of [start-7,(start+end)/2,end+11]) {
-    const bracketY=THREE.MathUtils.lerp(wallRailLow[0],high[0],(wallRailLow[1]-z)/(wallRailLow[1]-high[1]));
-    box(143.06,z-0.38,145,z+0.38,bracketY-0.047,bracketY-0.022,mats.frame);
-    box(144.45,z-0.59,144.95,z+0.59,bracketY-0.073,bracketY+0.018,mats.frame);
-  }
+  wallHandrail(base,start,end);
 }
 
 // Fittings and finishes observed in the listing photos.
@@ -1394,7 +1413,7 @@ function doorHardware(door,finish,level){
     return;
   }
   else if(type==='hinge'&&passage){
-    const x=w-(finish==='glass' ? .022 : .061);
+    const x=w-(finish==='glass' ? (door.floor===0?.041:.022) : .061);
     if(finish==='wood'){
       for(const side of [-1,1]){
         for(const u of [.076,w-.076]) fitting(group,easedBox(.009,1.78,.006,.001),jamb,u,1.023,.0205*side);
@@ -1544,11 +1563,24 @@ function doorway(f, dir, fixed, start, end, options) {
     for(const h of [.023,.56,1.948])part(1.06,width-1.06,h,h+.057,mats.frame,1.12);
     part(1.06,width-1.06,.08,1.948,satinGlass,paneThickness);
   } else if (finish==='glass') {
-    part(0,1.05,0.022,1.995,doorWood);
-    part(width-1.05,width,0.022,1.995,doorWood);
-    part(1.05,width-1.05,0.09,1.95,satinGlass,paneThickness);
-    for (const h of [0.026,0.47,0.96,1.45,1.943]) part(1.05,width-1.05,h,h+0.052,doorWood);
-    if (width>18) part(width/2-0.48,width/2+0.48,0.08,1.944,doorWood);
+    // Eight separate lights. Rails terminate against the stiles so their
+    // faces never overlap. The glazing beads follow the swinging leaf.
+    const left=1.82,right=width-2.08,center=(left+right)/2;
+    part(0,left,.022,1.995,doorWood);
+    part(right,width,.022,1.995,doorWood);
+    const rails=[[.022,.13],[.55,.59],[1.01,1.05],[1.47,1.51],[1.93,1.995]];
+    for(const [lo,hi] of rails)part(left,right,lo,hi,doorWood);
+    // One optical sheet behind the muntins keeps transparent draw calls low.
+    part(left,right,.129,1.931,doorSatin,paneThickness);
+    for(let i=1;i<rails.length;i++){
+      const lo=rails[i-1][1],hi=rails[i][0];
+      part(center-.43,center+.43,lo,hi,doorWood,.95);
+      for(const [a,b] of [[left,center-.43],[center+.43,right]]){
+        for(const x of [a,b-.19])part(x,x+.19,lo,hi,jamb,.62);
+        part(a+.19,b-.19,lo,lo+.008,jamb,.62);
+        part(a+.19,b-.19,hi-.008,hi,jamb,.62);
+      }
+    }
   } else {
     part(0,width,0.026,1.995,finish==='white'?porcelain:doorWood);
   }
