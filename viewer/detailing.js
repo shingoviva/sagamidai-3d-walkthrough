@@ -70,7 +70,7 @@ function detailOpenings(){
       rail(horizontal,u-.10,u+.10,line+1.48*sign,(y+base+head)/2,head-sill-.11,.012,seal);
     if(sill>.15)rail(horizontal,a+.28,b-.28,line-1.64*sign,y+.012,.024,.021,al);
     if(b-a<14) continue;
-    const sliding=horizontal&&a===27&&(line===255||line===191);
+    const sliding=horizontal&&((f===1&&line===255)||(f===2&&a===27&&line===191));
     const latch=sliding?(f===2?mid+1:mid-1):mid+.45;
     const h=base+Math.max(sill+.17,Math.min(head-.12,1.04));
     rail(horizontal,latch-.39,latch+.39,line+sign*1.77,h,.087,.021,mats.frame);
