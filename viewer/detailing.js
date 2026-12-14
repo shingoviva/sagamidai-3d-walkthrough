@@ -347,3 +347,46 @@ function wallHandrail(base,start,end){
   combineFittings(fittings);
   for(const m of fittings.children)m.raycast=()=>{};
 }
+
+// Seven contiguous mats on one pickable floor. The bindings, mat-end
+// stitches and entrance sill are flush, including at the hall transition.
+function tatamiFinish(){
+  const mat=finish('reed',{color:'#c6c49d',map:grain([237,237,228],12,true),bumpMap:weave,bumpScale:.00045});
+  mat.userData.size=[.16,.16];
+  const base=mat.onBeforeCompile;
+  mat.customProgramCacheKey=()=>'washitsu-seven';
+  mat.onBeforeCompile=shader=>{
+    base(shader);
+    shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>',`
+      #include <color_fragment>
+      vec2 p=vHousePosition.xz/.03832;
+      vec2 aa=max(fwidth(p),vec2(.001));
+      // Two cross-laid mats with paired lengthwise mats between them.
+      // The strip beside the hall is staggered to avoid four-way joins.
+      bool hall=p.x>=47.5;
+      bool crosswise=!hall&&(p.y<24.5||p.y>84.5);
+      vec2 start=vec2(hall?47.5:crosswise?1.5:p.x<24.5?1.5:24.5,
+        hall?(p.y<36.9?1.5:p.y<72.3?36.9:72.3):(p.y<24.5?1.5:p.y<84.5?24.5:84.5));
+      vec2 end=vec2(hall?70.5:crosswise?47.5:p.x<24.5?24.5:47.5,
+        hall?(p.y<36.9?36.9:p.y<72.3?72.3:107.7):(p.y<24.5?24.5:p.y<84.5?84.5:107.7));
+      vec2 dist=min(p-start,end-p);
+      float edge=crosswise?dist.y:dist.x;
+      float footprint=crosswise?aa.y:aa.x;
+      float border=1.-smoothstep(.49-footprint*.48,.49+footprint*.48,edge);
+      float across=crosswise?p.y:p.x;
+      float reed=cos(across*9.65)*.056*(1.-smoothstep(.17,.57,footprint));
+      float dyer=fract(dot(start,vec2(.173,.063)));
+      diffuseColor.rgb*=(crosswise?1.055:.995)+reed+(dyer-.5)*.072;
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.061,.083,.047)*(1.+reed*2.),border);
+      vec2 stitch=(1.-smoothstep(vec2(0.),vec2(.068)+aa*.55,abs(dist)))*min(vec2(1.),.12/aa);
+      diffuseColor.rgb*=1.-.54*max(stitch.x,stitch.y);
+      if(p.y>=106.93&&p.x>23.5){
+        float groove=min(abs(p.y-107.52),abs(p.y-108.8));
+        diffuseColor.rgb=vec3(.18,.094,.052)*(.36+.64*smoothstep(.02,.115+aa.y*.35,groove));
+      }
+      if(p.x>70.5&&p.y>=66.&&p.y<=93.)
+        diffuseColor.rgb=vec3(.43,.281,.16)*(.96+.04*sin(p.x*27.));
+    `);
+  };
+  return mat;
+}

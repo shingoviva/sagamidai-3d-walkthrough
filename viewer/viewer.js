@@ -7,6 +7,10 @@ const rise = 2.7;
 // Correct the plan before building openings, light portals and mesh screens.
 const livingSash=house.windows[0].find(([axis,line,start])=>axis==='v'&&line===146&&start===197);
 if(livingSash)livingSash[4]=.06;
+// Align the north screen head and west transom rail with the fusuma lintel.
+const washitsuHead=1.997;
+for(const w of house.windows[1])if(w[6]==='shoji')
+  w[5]=washitsuHead+(w[0]==='v'?.285:.058);
 const flights = [[135,85],[135,77]];
 const ceiling = 2.43;
 const eye = 1.21;
@@ -751,8 +755,8 @@ const mats = {
   wall:finish('wallpaper',{side:THREE.DoubleSide}),ceiling:finish('ceiling',{side:THREE.DoubleSide}),
   trim:finish('rail'),frame:finish('sash'),wood:finish('flooring'),
   tile:finish('wetFloor'),entry:finish('entryTile'),outside:finish('balcony'),
-  tatami:finish('reed',{map:grain([236,235,223],20,true),bumpMap:weave,bumpScale:.002}),
-  tatamiEdge:material('#444e3c'),exterior:material('#e2ded5'),roof:material('#434b50'),
+  tatami:tatamiFinish(),
+  exterior:material('#e2ded5'),roof:material('#434b50'),
   white:finish('sheet'),cabinet:finish('greyPanel'),fabric:material('#99928a'),
   pane:finish('glazing'),frost:finish('obscure'),
   shoji:finish('screen',{opacity:.985,emissive:'#c7b99f',emissiveIntensity:.57,bumpMap:weave,bumpScale:.0006})
@@ -900,11 +904,11 @@ function glazing(f,dir,fixed,a,b,sill,head,kind) {
 }
 
 const balconySliders=[];
-const shojiHead=rise+1.875;
-for(const [a,b] of [[1.5,7],[45,76],[106,109]])
+const shojiHead=rise+washitsuHead;
+for(const [a,b] of [[1.5,7],[45,76],[106,107.7]])
   wallSpan('v',1.97,a,b,shojiHead,shojiHead+.058,mats.trim,.94);
 wallSpan('h',1.97,2.44,46,shojiHead,shojiHead+.058,mats.trim,.94);
-wallSpan('h',1.97,65,71,shojiHead,shojiHead+.058,mats.trim,.94);
+wallSpan('h',1.97,65,70.5,shojiHead,shojiHead+.058,mats.trim,.94);
 function addBalconySash(f,fixed,a,b,sill,head) {
   const center=(a+b)/2;
   const base=f*rise;
@@ -1086,18 +1090,36 @@ box(121,77,146,130,2*rise+ceiling,2*rise+ceiling+0.08,mats.ceiling);
 giVolumes[1].push([94.5*unit,rise-.27,83.5*unit,122.5*unit,rise+1.02,86.5*unit]);
 wallSpan('h',85,94.275,122.725,rise+1.02,rise+1.065,mats.trim,3.45);
 wallHit(1,'h',85,96,121);
-box(1.6,109,21,129.5,rise,rise+0.085,mats.wood);
-box(1.5,108.6,21,109.5,rise,rise+0.09,mats.trim);
+box(1.5,109,21,129.5,rise,rise+.085,mats.wood);
+box(1.5,107.7,21,109,rise,rise+.085,mats.trim);
 // Recessed tokonoma, raised deck, transom cupboard and contrasting post.
-box(1.5,109,21.9,129.4,rise+1.865,rise+1.91,mats.trim);
-box(1.6,109.2,21.6,129.4,rise+2.31,rise+ceiling,mats.wall);
-box(1.6,109,21.6,129.4,rise+2.27,rise+2.31,mats.trim);
-box(1.5,109,2.5,129.3,rise+.085,rise+2.27,mats.trim);
-box(20.95,108.1,23,130,rise,rise+2.31,mats.trim);
-box(2.5,109.1,12,109.65,rise+1.91,rise+2.27,mats.white);
-box(2.5,128.1,21,129.3,rise+.085,rise+2.27,mats.wood);
-box(10.13,109,10.67,109.12,rise+2.067,rise+2.091,mats.trim);
-box(23,108.9,70.8,109.5,rise+2.27,rise+2.31,mats.trim);
+box(1.5,107.25,20.5,129.4,shojiHead,shojiHead+.058,mats.trim);
+box(1.5,107.7,22,129.5,rise+2.31,rise+ceiling,mats.wall);
+box(1.5,107.7,21,129.4,rise+2.27,rise+2.31,mats.trim);
+box(1.5,107.7,2.5,129.3,rise+.085,rise+2.27,mats.trim);
+box(20.5,107.35,23.55,109,rise,rise+2.31,mats.trim);
+box(2.5,108.24,12,109.05,shojiHead+.058,rise+2.27,mats.white);
+box(2.5,107.98,12,108.24,shojiHead+.058,shojiHead+.074,mats.trim);
+box(11.65,107.98,12,108.24,shojiHead+.074,rise+2.27,mats.trim);
+box(2.5,128.1,20.5,129.5,rise+.085,rise+2.27,mats.white);
+box(2.5,128,20.5,128.1,rise+.085,rise+.122,mats.trim);
+box(2.5,127.9,20.5,128,shojiHead+.058,rise+2.27,finish('walnut'));
+box(10.13,108.09,10.67,108.25,rise+2.15,rise+2.174,mats.trim);
+// Set both lintels on the same room-side plane as their adjacent walls.
+box(22,107.7,70.5,109,rise+2.032,rise+ceiling,mats.wall);
+box(70.5,4,72,34,rise+2.032,rise+ceiling,mats.wall);
+box(70.5,107.7,72,109,rise,rise+ceiling,mats.wall);
+box(22,107.29,70.5,107.7,rise+2.27,rise+2.31,mats.trim);
+box(1.5,107.29,22,107.7,rise+2.27,rise+2.31,mats.trim);
+for(const [a,b] of [[2.25,4],[34,66],[93,107.7]])
+  box(69.95,a,70.5,b,shojiHead,shojiHead+.058,mats.trim);
+box(1.5,1.5,2.18,2.18,rise,rise+ceiling,mats.trim);
+box(69.76,1.5,70.5,2.25,rise,rise+ceiling,mats.trim);
+box(69.74,106.9,70.5,107.7,rise,rise+ceiling,mats.trim);
+box(23.55,107.25,69.74,108.18,shojiHead,shojiHead+.058,mats.trim);
+box(69.95,4,71.4,34,shojiHead,shojiHead+.058,mats.trim);
+box(70,4,72.1,5.12,rise,shojiHead,mats.trim);
+box(70,32.88,72.1,34,rise,shojiHead,mats.trim);
 collisions[1].push([0,109,22,131]);
 const stairTrim=finish('rail');
 const stairRiser=finish('stair');
@@ -1269,6 +1291,7 @@ const shoeOak=finish('paleOak');
 shoeOak.userData.bevel=0.002;
 const walnut=finish('walnut');
 const closetBack=material('#faf8f1',{emissive:'#fff6e1',emissiveIntensity:.16});
+const storageOak=finish('paleOak',{color:'#caa785',roughness:.59});
 const wardrobeRear=closetBack.clone();
 shadeJoinery(wardrobeRear,false);
 const fusumaPaper=finish('sheet',{color:'#f3efe6',clearcoat:0,roughness:.92,bumpMap:weave,bumpScale:.00032});
@@ -1459,7 +1482,9 @@ function doorHardware(door,finish,level){
     fitting(group,easedBox(.095,.017,.009,.003),bathAluminum,w*.52,.967,.018);
   }else if(finish==='fusuma'){
     leaf.remove(group);
-    fusumaPull(leaf,door,.071,level+.954,-.021);
+    const u=type==='hinge'?w-.053:.071;
+    fusumaPull(leaf,door,u,level+.954,-.021);
+    if(door.dir==='v')fusumaPull(leaf,door,u,level+.954,.026);
     return;
   }else if(type==='slide'){
     for(const side of [-1,1]){
@@ -1581,9 +1606,10 @@ function doorway(f, dir, fixed, start, end, options) {
         part(inset,inset+jambWidth,h,h+.0075,entryStop,.87);
     }
   } else if(finish==='fusuma'){
-    part(.38,width-.38,.041,1.979,fusumaPaper);
-    for(const edge of [0,width-.38])part(edge,edge+.38,.026,1.995,mats.trim,1.11);
-    for(const h of [.026,1.979])part(.38,width-.38,h,h+.016,mats.trim,1.11);
+    part(.38,width-.38,.024,1.979,fusumaPaper);
+    for(const edge of [0,width-.38])part(edge,edge+.38,.006,1.995,mats.trim,1.11);
+    part(.38,width-.38,.006,.024,mats.trim,1.11);
+    part(.38,width-.38,1.979,1.995,mats.trim,1.11);
   } else if (finish==='glass'&&f===2) {
     for(const x of [0,width-1.06])part(x,x+1.06,.023,2.005,mats.frame,1.16);
     for(const h of [.023,.56,1.948])part(1.06,width-1.06,h,h+.057,mats.frame,1.12);
@@ -1672,7 +1698,7 @@ doorway(0,'v',121,63,78,{side:-1,finish:'wood',defaultOpen:false,passage:false,l
 doorway(1,'v',123,42,58,{type:'fold',side:-1,defaultOpen:false,passage:false,label:'2階ホール収納の折れ戸'});
 collisions[1].push([123,40,146,60]);
 box(124,41.5,144.5,58.5,rise+0.91,rise+0.943,closetBack);
-doorway(1,'v',72,66,93,{type:'slide',side:1,finish:'white',label:'和室の引き戸'});
+doorway(1,'v',72,66,93,{type:'slide',side:1,finish:'fusuma',label:'和室の引き戸'});
 doorway(1,'v',72,132,153,{side:-1,label:'6.8帖洋室の扉'});
 doorway(1,'h',157,75,96,{side:1,label:'5.3帖洋室の扉'});
 doorway(1,'v',117,18,34,{side:-1,defaultOpen:false,enter:[132,29],label:'2階トイレの扉'});
@@ -1712,27 +1738,36 @@ function closet(f,dir,front,a,b,back,style) {
   const buried=dir==='v'&&f===1&&back===97;
   const inset=(dir==='v'&&back===145)||(dir==='h'&&back===130) ? .15 : 0;
   const rear=back+Math.sign(front-back)*inset;
-  if(!buried)side(a+1.32,b-1.32,rear-.5,rear+.5,.017,2.032,style==='wardrobe'?wardrobeRear:closetBack);
-  side(a+1.4,b-1.4,lo+0.25,hi-0.25,1.72,1.76,closetBack);
-  side(a+1.4,b-1.4,lo+0.3,hi-0.3,0.018,0.041,style==='wardrobe'?mats.wood:framing);
+  if(!buried)side(a+1.32,b-1.32,rear-.5,rear+.5,.017,2.032,style==='wardrobe'?wardrobeRear:storageOak);
   const direction=front>back?1:-1;
+  if(style==='wardrobe'){
+    side(a+1.4,b-1.4,lo+.25,hi-.25,1.72,1.76,closetBack);
+    side(a+1.4,b-1.4,lo+.3,hi-.3,.018,.041,mats.wood);
+  }else{
+    // Set the shelf and base back behind the doors, clear of both tracks.
+    side(a+1.35,b-1.35,lo+.42,hi-.48,0,.018,storageOak);
+    for(const h of [.84,1.76]){
+      side(a+1.35,b-1.35,lo+1.42,hi-.54,h-.029,h,storageOak);
+      side(a+1.35,b-1.35,lo+1.12,lo+1.42,h-.047,h,storageOak);
+      for(const e of [a+1.35,b-1.8])
+        side(e,e+.45,lo+1.42,hi-.54,h-.061,h-.029,framing);
+    }
+  }
   const center=(a+b)/2;
   const label=style==='wardrobe'?'クローゼットの扉':'押し入れの扉';
   const options={defaultOpen:false,passage:false,frame:false,label};
   if (style==='sliding') {
-    const movable=doorway(f,dir,front,a+0.5,center+0.55,{...options,type:'slide',trackOffset:-1.28,side:1,finish:'fusuma'});
-    const fixed=side(center-0.42,b-0.55,front-0.7,front+0.33,0.028,2.0,fusumaPaper);
+    const movable=doorway(f,dir,front,a+0.5,center+0.55,{...options,type:'slide',trackOffset:-1.48,side:1,finish:'fusuma'});
+    const fixed=side(center-0.42,b-0.55,front-0.7,front+0.33,.006,2.0,fusumaPaper);
     fixed.userData.door=movable;
     for(const e of [center-.42,b-.93])
-      side(e,e+.38,front-.77,front+.35,.028,2,mats.trim).userData.door=movable;
-    for(const h of [.028,1.983])
+      side(e,e+.38,front-.77,front+.35,.006,2,mats.trim).userData.door=movable;
+    for(const h of [.006,1.983])
       side(center-.04,b-.93,front-.77,front+.35,h,h+.017,mats.trim).userData.door=movable;
     fusumaPull(scene,movable,(b-2.4)*unit,y+.954,(front-.76)*unit);
-    for(const offset of [-1.28,-.18])side(a+.2,b-.2,front+offset-.11,front+offset+.11,.001,.006,mats.trim);
-    side(a+1.45,b-1.4,lo+0.31,hi-0.31,0.82,0.86,closetBack);
   } else {
     const type=style==='wardrobe'?'fold':'hinge';
-    const finish=style==='wardrobe'?'wood':'white';
+    const finish=style==='wardrobe'?'wood':'fusuma';
     const left=doorway(f,dir,front,a+0.55,center+0.38,{...options,type,side:direction,finish});
     const right=doorway(f,dir,front,center-0.38,b-0.55,{...options,type,pivot:'end',side:direction,finish});
     left.partner=right;
@@ -1751,7 +1786,7 @@ function closet(f,dir,front,a,b,back,style) {
       for(const end of [a+1.52,b-1.52])rail(end,.026,.014);
       for(const edge of [a+1.35,b-1.47])
         side(edge,edge+.12,lo+1,hi-1,.041,2.028,closetBack);
-    } else side(a+1.45,b-1.4,lo+0.31,hi-0.31,0.82,0.86,closetBack);
+    }
   }
   collisions[f].push(dir==='h'?[a,lo,b,hi]:[lo,a,hi,b]);
 }
@@ -1771,7 +1806,7 @@ box(45.5,188.5,48.5,191,0,ceiling,mats.wall);
 box(50,130,72,132,rise,rise+ceiling,mats.wall);
 box(48,63,49,88,2*rise,2*rise+ceiling,mats.wall);
 box(97,133.5,98,136.5,2*rise,2*rise+ceiling,mats.wall);
-box(1.5,108,22,110,rise+2.31,rise+ceiling,mats.wall);
+
 giVolumes.forEach(plasterShell);
 
 // Unit bath from the listing photos: rounded white tub under the rear window,
@@ -1959,8 +1994,6 @@ for(const [f,x,z] of [[0,108,6],[1,133,7]]){
   combineFittings(assembly);
   collisions[f].push([x-4.3,z-3,x+4.3,z+16]);
 }
-for (const x of [2,25,48,70]) box(x,1,x+0.65,108,rise+0.001,rise+0.008,mats.tatamiEdge,false);
-for (const [a,b,z] of [[2,25,54],[25,48,36],[48,70,72]]) box(a,z,b,z+0.75,rise+0.001,rise+0.008,mats.tatamiEdge,false);
 // Movable items carry their own footprint so they can be placed later
 // without modifying walls, navigation geometry or built-in fixtures.
 for (const item of house.furniture) {
