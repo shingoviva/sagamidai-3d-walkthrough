@@ -54,11 +54,12 @@ function buildNeighborhood(){
     block(0xb9b7b0,2,-.219,z,49,.018,.24);
     for(let x=-19;x<=23;x+=.9)block(0x726f67,x,-.208,z,.012,.004,.235);
   }
-  block(0xc4bbaa,2.8,-.232,12.32,7.3,.05,5.04);
-  for(const x of [-.52,1.84,5.67])block(0x928978,x,-.205,12.42,.014,.005,4.6);
+  block(0xc4bbaa,2.8,-.574,12.32,7.3,.05,5.04);
+  for(const x of [-.52,1.84,5.67])block(0x928978,x,-.546,12.42,.014,.005,4.6);
   // Steps, tiled gate pier and slatted frontage.
-  for(let i=0;i<3;i++) block(0xc9b59d,.94,-.17-i*.045,11.27+i*.235,1.95,.22,.24);
-  for(let j=0;j<9;j++) for(let i=0;i<4;i++)
+  for(const x of [-.89,6.24])block(0xa2998f,x,-.4,12.28,.17,.36,5.02);
+  block(0x988875,2.8,-.398,14.72,7.3,.36,.12);
+  for(let j=-3;j<9;j++) for(let i=0;i<4;i++)
     block(0xb19a88,1.5+i*.215+(j%2)*.03,-.15+j*.122,14.45,.211,.119,.34);
   block(dark,1.82,.726,14.275,.4,.045,.05);
   for(let i=0;i<18;i++)block(0x514742,.13+i*.066,.22,14.45,.018,.88,.029);

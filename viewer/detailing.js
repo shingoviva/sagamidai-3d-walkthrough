@@ -93,7 +93,7 @@ function detailOpenings(){
       if(!horizontal)mesh.rotation.y=Math.PI/2;
     }
   }
-  for(const d of doors)if(d.type==='hinge'){
+  for(const d of doors)if(d.type==='hinge'&&!d.shoe&&!d.label.includes('玄関')){
     const pivot=d.closed;
     for(const h of [.23,1.77]){
       spindle(fittings,al,pivot.x,d.floor*rise+h,pivot.z,.0085,.108);

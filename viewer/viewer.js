@@ -53,7 +53,7 @@ let pinching = false;
 
 const rooms = [
   [['玄関',24,239,-0.52],['リビング・ダイニング',94,161,3.02],['キッチン',67,94,2.34],
-   ['洗面脱衣室',70,42,0],['浴室',31,47,0.61],['階段下',133,145,0],['トイレ',109,30,0],['玄関ポーチ',28,282,0]],
+   ['洗面脱衣室',70,42,0],['浴室',31,47,0.61],['階段下',133,145,0],['トイレ',109,30,0],['玄関ポーチ',26,340,0]],
   [['洋室 約6.8帖',40,174,2.88],['和室 約7帖',46,70,0.9],['ホール',109,72,1.84],
    ['洋室 約5.3帖',112,223,2.5],['階段下',133,147,0],['バルコニー',56,267,3.14],['トイレ',132,29,0]],
   [['洋室 約9帖',58,112,2.98],['洋室 約6.5帖',68,42,0.78],['ホール',108,112,0],
@@ -454,7 +454,7 @@ function refreshContacts(){
       }
     }
     for(const door of doors){
-      if(door.floor!==f||door.sash)continue;
+      if(door.floor!==f||door.sash||door.shoe)continue;
       const x=door.leaf.position.x/unit+2,z=door.leaf.position.z/unit+2;
       const angle=door.leaf.rotation.y,len=door.width;
       segment(x,z,angle,len);
@@ -599,8 +599,8 @@ diffuseColor.rgb*=1.0+plasterCloud*0.016*(1.0-board);
 `);
     shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_end>',`
 vec2 planPos=vHousePosition.xz/0.03832;
-float level=floor((vHousePosition.y+0.002)/2.7);
-float h=mod(vHousePosition.y+0.002,2.7);
+float level=max(0.,floor((vHousePosition.y+0.002)/2.7));
+float h=mod(max(0.,vHousePosition.y+0.002),2.7);
 vec2 lookup=clamp(planPos+2.5,vec2(0.5),vec2(150.5,261.5));
 lookup.y+=clamp(level,0.0,2.0)*262.0;
 vec4 sampleLight=texture2D(atlas,lookup/vec2(151.0,786.0));
@@ -900,7 +900,10 @@ const balconyGlass=finish('obscure',{opacity:0.86});
 for (let f=0;f<3;f++) {
   const base = f*rise;
   for (const [finish,x1,z1,x2,z2] of house.floors[f]) {
-    const slab=box(x1,z1,x2,z2,base-0.19,base,f===0&&finish==='tile'&&z1===221?mats.entry:mats[finish]);
+    if(f===0&&finish==='outside')continue;
+    const doma=f===0&&finish==='tile'&&z1===221;
+    const top=doma?entryLevel.inside-.008:base;
+    const slab=box(x1,z1,x2,z2,top-.19,top,doma?mats.frame:mats[finish]);
     slab.userData.targetFloor=f;
     floorTargets.push(slab);
     if(f===0&&x1===96&&z1===62){
@@ -1104,18 +1107,6 @@ for(const [f,x,z] of [[0,48,165],[0,105,221],[0,48,88],[0,26,227],[0,108,24],[0,
 }
 const shoeOak=finish('paleOak');
 shoeOak.userData.bevel=0.002;
-// Full-height doors beside the open entry niche and continuous upper storage.
-for(const [start,end,bottom,top,count] of [[198,215.5,.12,1.82,2],[215.5,233,.12,.98,2],[198,233,1.83,2.42,4]]){
-  box(1.6,start,10.5,end,bottom,top,shoeOak);
-  const span=(end-start)/count;
-  for(let i=0;i<count;i++){
-    const z=start+i*span;
-    box(10.5,z+.046,11.04,z+span-.046,bottom+.005,top-.005,shoeOak);
-  }
-}
-box(1.6,215.5,11.55,233.2,.98,1.011,treadFinish);
-box(1.6,215.47,10.5,215.92,1.01,1.83,shoeOak);
-collisions[0].push([1,198,11.5,233]);
 const walnut=finish('walnut');
 const closetBack=material('#ece7dd');
 const porcelain=finish('ceramic');
@@ -1199,7 +1190,9 @@ function planarMirror(name,x,y,z,width,height,angle=0) {
   scene.add(mirror);
   return mirror;
 }
-const entranceFinish=finish('sash',{color:'#494644',roughness:.44,clearcoat:.12});
+const entranceFinish=finish('sash',{color:'#443e39',roughness:.42,clearcoat:.12});
+const entryBronze=finish('walnut',{color:'#706152',roughness:.46,clearcoat:.14});
+const entryTint=finish('obscure',{color:'#393b38',opacity:.95,roughness:.27,envMapIntensity:.85});
 const entryGlass=finish('obscure',{color:'#d6dfe1',opacity:.94,roughness:.56,emissive:'#b6c6d0',emissiveIntensity:.56});
 const entryHardware=finish('aluminum',{color:'#706e69',roughness:.32});
 const entryStop=finish('sash',{color:'#19191a',roughness:.34});
@@ -1269,7 +1262,7 @@ function doorHardware(door,finish,level){
     const x=w-.075;
     for(const side of [-1,1]){
       fitting(group,easedBox(.048,.45,.008,.003),entryStop,x,.93,.022*side);
-      for(const y of [.49,1.23]){
+      for(const y of [.63,1.33]){
         spindle(group,entryStop,x,y,.028*side,.031,.018,'z');
         spindle(group,metal,x,y,.04*side,.016,.007,'z');
         fitting(group,easedBox(.003,.018,.003,.001),entryStop,x,y,.044*side);
@@ -1277,16 +1270,16 @@ function doorHardware(door,finish,level){
     }
     for(const h of [.22,.97,1.75])spindle(group,entryStop,.012,h,.024,.01,.106);
     for(const side of [-1,1]){
-      for(const y of [.76,1.10]){
+      for(const y of [.84,1.20]){
         spindle(group,entryHardware,x,y,.026*side,.029,.021,'z');
       }
-      bentTube(group,entryHardware,[[x,.76,.028*side],[x,.76,.074*side],[x,.79,.092*side],
-        [x,1.07,.092*side],[x,1.10,.074*side],[x,1.10,.028*side]],.013);
+      bentTube(group,entryHardware,[[x,.84,.028*side],[x,.84,.074*side],[x,.87,.092*side],
+        [x,1.17,.092*side],[x,1.20,.074*side],[x,1.20,.028*side]],.013);
     }
-    fitting(group,easedBox(.21,.052,.043,.005),entryHardware,.16,1.94,.041);
-    for(const y of [.38,.54])fitting(group,easedBox(.032,.089,.002,.0007),metal,x,y,.021);
-    spindle(group,metal,.22,1.98,.052,.011,.036);
-    fitting(group,easedBox(.235,.012,.018,.002),mats.frame,.155,1.996,.052);
+    fitting(group,easedBox(.21,.052,.043,.005),entryHardware,.16,2.078,.041);
+    for(const y of [.46,.53])fitting(group,easedBox(.032,.089,.002,.0007),metal,x,y,.021);
+    spindle(group,metal,.22,2.112,.052,.011,.036);
+    fitting(group,easedBox(.235,.012,.018,.002),mats.frame,.155,2.128,.052);
   }else if(finish==='entrance'){
     leaf.remove(group);
     return;
@@ -1326,10 +1319,11 @@ function doorHardware(door,finish,level){
 // Openings traced from the two plan drawings. For hinged leaves, the pivot and
 // swing side are independent. The positions of sliding leaves are their pockets.
 const doors = [];
+shoeStorage();
 function doorway(f, dir, fixed, start, end, options) {
   const {type='hinge', pivot='start', side=1, finish='wood', frame=true,
     defaultOpen=true, passage=true, enter=null, label, sill=0.07, head=2.09} = options;
-  const level=f*rise;
+  const level=f*rise+(finish==='entrance'?entryLevel.inside:0);
   const frameMat=finish==='bath'?bathAluminum:jamb;
   if (frame) {
     wallSpan(dir,fixed,start,end,level+2.035,level+ceiling,mats.wall,3);
@@ -1377,23 +1371,38 @@ function doorway(f, dir, fixed, start, end, options) {
     for (const y of [sill+0.012,0.73,head-0.045]) part(0.51,width-0.51,y,y+0.045,mats.frame,1.32);
   } else if (finish==='bath') bathPanel(leaf);
   else if (finish==='entrance') {
-    const jambWidth=width>14?4.85:2.5;
+    const main=width>14,outer=main?-1:1;
+    const jambWidth=main?4.85:2.5;
     const inset=(width-jambWidth)*.5;
-    part(0,inset,0.022,1.995,entranceFinish);
-    part(inset+jambWidth,width,0.022,1.995,entranceFinish);
+    part(0,inset,0.029,1.995,entranceFinish);
+    part(inset+jambWidth,width,0.029,1.995,entranceFinish);
     part(inset,inset+jambWidth,.16,1.86,entryGlass,.26);
-    for(const u of [inset-.13,inset+jambWidth])part(u,u+.13,.145,1.875,entryStop,1.2);
-    for(const h of [.145,1.86])part(inset,inset+jambWidth,h,h+.015,entryStop,1.2);
-    for(const h of [.034,1.97])part(0,width,h,h+.012,entryStop,1.09);
-    part(inset,inset+jambWidth,.022,.16,entranceFinish);
-    part(inset,inset+jambWidth,1.86,1.995,entranceFinish);
-    if(width>14) part(width-.10,width+.23,.025,2.002,entranceFinish,.47);
-    if(width>14) for(let n=1;n<=2;n++){
-      const u=inset+n*jambWidth/3;
-      part(u-.045,u+.045,.16,1.86,entranceFinish,.64);
+    part(inset,inset+jambWidth,.029,.16,entranceFinish);
+    part(inset,inset+jambWidth,1.86,2.14,entranceFinish);
+    part(0,inset,1.995,2.14,entranceFinish);
+    part(inset+jambWidth,width,1.995,2.14,entranceFinish);
+    function skin(a,b,y,h,depth,t,mat){
+      const m=box(a,depth*outer-t/2,b,depth*outer+t/2,level+y,level+y+h,mat);
+      m.userData.door=door;leaf.add(m);
     }
-    if (width>14) for (let h=.16+1.7/21;h<1.85;h+=1.7/21) {
-      part(inset,inset+jambWidth,h,h+.006,entranceFinish,.57);
+    // Outboard bronze skin, dark glass and an inset grille. The interior
+    // face remains charcoal, with the closer on the room side.
+    skin(.09,inset-.09,.035,2.089,.561,.082,entryBronze);
+    skin(inset+jambWidth+.09,width-.09,.035,2.089,.561,.082,entryBronze);
+    skin(inset-.09,inset+jambWidth+.09,.035,.126,.561,.082,entryBronze);
+    skin(inset-.09,inset+jambWidth+.09,1.86,.264,.561,.082,entryBronze);
+    skin(inset,inset+jambWidth,.16,1.70,.17,.045,entryTint);
+    for(const u of [inset-.15,inset+jambWidth])part(u,u+.15,.145,1.73+.145,entryStop,1.31);
+    for(const h of [.145,1.86])part(inset,inset+jambWidth,h,h+.015,entryStop,1.31);
+    for(const u of [.45,width-.5])skin(u,u+.045,.05,2.055,.617,.04,entryStop);
+    if(main){
+      part(width-.10,width+.23,.025,2.13,entranceFinish,.47);
+      for(let n=1;n<3;n++){
+        const u=inset+n*jambWidth/3;
+        part(u-.076,u+.076,.16,1.86,entryStop,.91);
+      }
+      for(let h=.16+1.7/21;h<1.85;h+=1.7/21)
+        part(inset,inset+jambWidth,h,h+.0075,entryStop,.87);
     }
   } else if (finish==='glass') {
     part(0,1.05,0.022,1.995,doorWood);
@@ -1427,15 +1436,13 @@ function positionDoor(door) {
   dirtyContacts|=1<<door.floor;
   if(door.affectedLights)for(const lamp of door.affectedLights)lamp.shadow.needsUpdate=true;
   door.leaf.position.copy(door.closed).lerp(door.open,door.amount);
-  door.leaf.rotation.y=door.closedAngle+door.delta*door.amount;
+  door.leaf.rotation.y=door.closedAngle+door.delta*(door.shoe||door.label.includes('玄関')?THREE.MathUtils.smoothstep(door.amount,0,1):door.amount);
   if (door.panel) door.panel.rotation.y=-door.delta*door.amount*1.91;
 }
 
-wallSpan('h',255,9,42,2.035,ceiling,mats.wall,3);
-wallSpan('h',255,9,42,2.01,2.052,entryStop,3.85);
-wallSpan('h',255,9,42,.002,.022,metal,3.6);
-for(const u of [9,41.15])wallSpan('h',255,u,u+.85,.01,2.01,entryStop,3.85);
-for (const x of [9,41.15]) wallSpan('h',255,x,x+0.85,0.01,2.01,jamb,3.81);
+wallSpan('h',255,9,42,2.01,ceiling,mats.wall,3);
+wallSpan('h',255,9,42,1.999,2.052,entryStop,3.85);
+for(const u of [8.48,41.9])wallSpan('h',255,u,u+.62,entryLevel.inside,2.01,entryStop,3.85);
 doorway(0,'h',255,9,20,{side:1,finish:'entrance',frame:false,defaultOpen:false,label:'玄関の子扉'});
 doorway(0,'h',255,20,42,{pivot:'end',side:1,finish:'entrance',frame:false,defaultOpen:false,enter:[30,240],label:'玄関の扉'});
 doorway(0,'v',47,191,214,{side:1,finish:'glass',label:'LDKの扉'});
@@ -1796,12 +1803,14 @@ for (const item of house.furniture) {
 
 box(-7,255,153,259,2.21,2.34,mats.roof);
 box(-7,259,153,267,2.15,2.25,mats.roof);
-box(-760,-750,900,1010,-0.38,-0.24,material('#acaea3',{map:grain([239,238,235],14)}),false);
+const yard=material('#acaea3',{map:grain([239,238,235],14)});
+box(-760,-750,900,1010,-.72,-.58,yard,false);
+box(-760,-750,900,255,-.58,-.24,yard,false);
+box(-760,255,-21,1010,-.58,-.24,yard,false);
+box(161,255,900,1010,-.58,-.24,yard,false);
+box(-21,385,161,1010,-.58,-.24,yard,false);
 const screenMat=makeScreen();
-const porchFinish=finish('entryTile');
-for(let j=0;j<4;j++)for(let i=0;i<6;i++)
-  box(i*8.16+.045,259+j*8+.04,(i+1)*8.16-.045,259+(j+1)*8-.04,0,.005,porchFinish,false).userData.targetFloor=0;
-
+buildEntry();
 detailOpenings();
 const neighborhood=buildNeighborhood();
 
@@ -1981,16 +1990,20 @@ function go(f,index=0) {
   route=[]; autoStair=null; doorArrival=null;
   markFloor(f);
   const [name,x,z,angle]=rooms[f][index];
-  camera.position.set(x*unit,f*rise+eye,z*unit);
-  yaw=angle; pitch=name==='トイレ'?-0.74:name==='階段下'?0.34:f===0&&name!=='浴室'?-0.10:-0.23;
+  camera.position.set(x*unit,f*rise+eye+(f===0?entryHeight(x,z):0),z*unit);
+  yaw=angle; pitch=name==='玄関ポーチ' ? .026:name==='トイレ'?-0.74:name==='階段下'?0.34:f===0&&name!=='浴室'?-0.10:-0.23;
   camera.rotation.set(pitch,yaw,0);
   roomSelect.value=String(index);
   locationLabel.textContent=`${f+1}階 · ${name}`;
 }
 
+function onLevel(){
+  const offset=floor===0?entryHeight(camera.position.x/unit,camera.position.z/unit):0;
+  return Math.abs(camera.position.y-eye-floor*rise-offset)<.09;
+}
 function switchFloor(destination) {
   if (destination===floor) return;
-  if (Math.abs(camera.position.y-eye-floor*rise)<0.09 &&
+  if (onLevel() &&
       walkable(floor,camera.position.x/unit,camera.position.z/unit)) {
     floorViews.set(floor,{position:camera.position.clone(),yaw,pitch,
       selection:roomSelect.value,label:locationLabel.textContent});
@@ -2023,9 +2036,11 @@ function nearOpenLeaf(door,x,z,clearance){
 }
 
 function blocked(f,x,z,radius=3.05,planDoors=false) {
-  const maxZ=f===0?288:f===1?276:253;
+  const maxZ=f===0?343:f===1?276:253;
   if (x<2 || x>144 || z<2 || z>maxZ) return true;
-  if (f===0 && z>257 && x>48) return true;
+  if (f===0 && z>257 && (x>48||(x<4.4&&z>271&&z<281))) return true;
+  if(f===0&&x<19.6+radius&&z>198-radius&&z<233+radius&&doors.some(d=>d.shoe&&d.low<eye&&
+    (d.amount>.01||d.target)&&z>d.start-radius&&z<d.end+radius))return true;
   if (f===1 && x>=97 && x<121 && z>85 && z<135) return true;
   // Routes on the plan cannot cut across a flight at a constant elevation.
   if(planDoors&&x>121&&z<135&&z>(f===2?77:85)) return true;
@@ -2041,6 +2056,7 @@ function blocked(f,x,z,radius=3.05,planDoors=false) {
 
 // Follow the stair treads in either direction, with the actual floor groups changing at the landings.
 function elevation(x,z) {
+  if(floor===0&&z>214)return entryHeight(x,z);
   const previous = camera.position.y-eye;
   if (x>=122) {
     for (let f=0;f<flights.length;f++) {
@@ -2078,7 +2094,7 @@ function move(dt) {
   if(!walking&&stride.lengthSq()<.0001){stride.set(0,0);return;}
   const x=camera.position.x/unit, z=camera.position.z/unit;
   const nearWall=blocked(floor,x,z,5.9);
-  const speed=(nearWall?1.18:1.72)/Math.max(1,Math.hypot(forward,side));
+  const speed=(floor===0&&z>215&&x<48?1.05:nearWall?1.18:1.72)/Math.max(1,Math.hypot(forward,side));
   const weight=-Math.expm1(-dt/(walking ? .086 : .045));
   stride.x+=(side*speed-stride.x)*weight;
   stride.y+=(forward*speed-stride.y)*weight;
@@ -2103,6 +2119,7 @@ function move(dt) {
 }
 
 function walkable(f,x,z,radius=3.05,planDoors=false) {
+  if(f===0&&z>=291)return !blocked(f,x,z,radius,planDoors);
   return !blocked(f,x,z,radius,planDoors) && house.floors[f].some(([,a,b,c,d])=>
     x>=a-0.8 && x<=c+0.8 && z>=b-0.8 && z<=d+0.8);
 }
@@ -2147,7 +2164,7 @@ function findPathWithClearance(f,from,to,radius,avoid=[]) {
   const segment=(a,b)=>clearPath(f,a,b,canWalk);
   if (segment(from,to)) return [to];
   const step=f===0&&radius<4&&[...avoid].some(d=>d.fixed===39)?1:2;
-  const stride=146/step+1,rows=292/step+1;
+  const stride=146/step+1,rows=344/step+1;
   const index=(i,j)=>j*stride+i;
   const point=id=>new THREE.Vector2(id%stride*step,Math.floor(id/stride)*step);
   const nearest=p=> {
@@ -2172,7 +2189,7 @@ function findPathWithClearance(f,from,to,radius,avoid=[]) {
     const key=queue[pos], p=point(key);
     for (const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]) {
       const q=p.clone().add(new THREE.Vector2(dx*step,dz*step));
-      if (q.x<0||q.x>146||q.y<0||q.y>292||!segment(p,q)) continue;
+      if (q.x<0||q.x>146||q.y<0||q.y>344||!segment(p,q)) continue;
       const next=index(q.x/step,q.y/step);
       if (prev[next]!==-1) continue;
       prev[next]=key; queue.push(next);
@@ -2193,7 +2210,7 @@ function findPathWithClearance(f,from,to,radius,avoid=[]) {
 }
 
 function walkTo(x,z,faceTravel=false) {
-  if (Math.abs(camera.position.y-eye-floor*rise)>0.09) return false;
+  if (!onLevel()) return false;
   const from=new THREE.Vector2(camera.position.x/unit,camera.position.z/unit);
   const path=findPath(floor,from,new THREE.Vector2(x,z));
   if (!path) {
@@ -2284,7 +2301,7 @@ function followRoute(dt) {
     const d=Math.hypot(dx,dz);
     const turn=routeFacing&&d>0.015?turnTowards(routeHeading(),dt):0;
     if (waitForRouteDoor(next)){travelSpeed=0;return;}
-    const speed=1.85*(1-0.78*THREE.MathUtils.smoothstep(turn,0.45,1.9));
+    const speed=(floor===0&&camera.position.z>215*unit&&camera.position.x<48*unit?1.16:1.85)*(1-0.78*THREE.MathUtils.smoothstep(turn,0.45,1.9));
     const limit=route.length===1?Math.min(speed,Math.sqrt(7*d)):speed;
     travelSpeed+=(limit-travelSpeed)*(-Math.expm1(-dt/.105));
     const step=Math.min(travelSpeed,limit)*dt;
@@ -2297,6 +2314,7 @@ function followRoute(dt) {
       camera.position.x+=dx*step/d;
       camera.position.z+=dz*step/d;
     }
+    if(floor===0)camera.position.y=eye+entryHeight(camera.position.x/unit,camera.position.z/unit);
   } else if (autoStair) {
     const stair=autoStair;
     const [low,high]=flights[stair.flight];
@@ -2327,6 +2345,9 @@ function tapSurface(event) {
   const {targetFloor,flight,door}=hit.object.userData;
   if (door && door.floor===floor && hit.distance<3.65) {
     const closing=door.target===1;
+    if(door.shoe&&!closing&&camera.position.x/unit<23&&camera.position.z/unit>194&&camera.position.z/unit<237){
+      locationLabel.textContent='少し下がって下駄箱を開けてください';return;
+    }
     const cross=door.dir==='h'?camera.position.z/unit:camera.position.x/unit;
     const length=door.dir==='h'?camera.position.x/unit:camera.position.z/unit;
     if (closing && door.passage && Math.abs(cross-door.fixed)<7 && length>door.start-3 && length<door.end+3) return;
@@ -2338,7 +2359,7 @@ function tapSurface(event) {
     doorArrival=!closing&&openingFromOutside?door:null;
     route=[];
     autoStair=null;
-    locationLabel.textContent=door.label;
+    locationLabel.textContent=door.shoe?door.label+(closing?'を閉じました':'・棚タップで閉じる'):door.label;
   } else if (flight!==undefined && (floor===flight||floor===flight+1)) {
     takeStairs(floor===flight?floor+1:floor-1);
   } else if (targetFloor===floor && hit.face.normal.y>0.9) {
@@ -2393,7 +2414,7 @@ function drawMap() {
     ctx.strokeStyle='#1f745a'; ctx.lineWidth=2;
     ctx.stroke();
   }
-  const x=left+camera.position.x/unit*scale, y=camera.position.z/unit*scale;
+  const x=left+camera.position.x/unit*scale, y=Math.min(map.height-8,camera.position.z/unit*scale);
   ctx.strokeStyle='white';
   ctx.fillStyle='#235947';
   ctx.lineWidth=1.5;
@@ -2665,7 +2686,7 @@ function advanceDoors(dt) {
   let animated=false;
   for (const door of doors) if (door.amount!==door.target) {
     const difference=door.target-door.amount;
-    door.amount+=Math.sign(difference)*Math.min(Math.abs(difference),dt*2.9);
+    door.amount+=Math.sign(difference)*Math.min(Math.abs(difference),dt*(door.shoe?1.75:door.label.includes('玄関')?1.45:2.9));
     positionDoor(door);
     animated=true;
   }

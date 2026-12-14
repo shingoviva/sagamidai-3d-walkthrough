@@ -69,8 +69,8 @@ window.sagamidaiLoading=(()=>{
   };
 })();
 </script>
-<link rel="stylesheet" href="viewer/viewer.css?v=20261214-joinery">
-<script defer src="viewer/plan-lock.js?v=20261214-joinery"></script>
+<link rel="stylesheet" href="viewer/viewer.css?v=20261214-porch">
+<script defer src="viewer/plan-lock.js?v=20261214-porch"></script>
 </head>
 <body>
 <main id="view" aria-label="住宅の3D内覧" aria-busy="true"></main>
@@ -122,7 +122,7 @@ window.sagamidaiLoading=(()=>{
     <div id="stairs" class="levels" aria-label="階段で移動"></div>
     <button id="wide-toggle" type="button" aria-pressed="false">横長表示</button>
   </div>
-  <details class="viewer-help"><summary>操作と出典</summary><div><p>床・間取りをタップして移動できます。ドアをタップすると開閉します。ドラッグで見回し、ピンチまたはホイールで画角を調整します。「鑑賞」で操作パネルを隠せます。スマホでは下のメニューから間取りや階を選べます。</p><p>掲載写真・図面を参考にした近似モデルです。窓の寸法や仕上げは推定を含みます。日射は相模台3丁目の選択日時（日本時間）の太陽位置と、図面から推定した方位で計算しています。室内の反射光や周辺の建物、植栽、眺望と影は近似表現です。</p><a href="https://www.arthousing.net/bk/52193/" target="_blank" rel="noopener">アートハウジング ↗</a><a href="https://www.rehouse.co.jp/buy/kodate/bkdetail/F80BGB59/" target="_blank" rel="noopener">三井のリハウス掲載写真 ↗</a></div></details>
+  <details class="viewer-help"><summary>操作と出典</summary><div><p>床・間取りをタップして移動できます。ドアと下駄箱はタップで開閉します。下駄箱は中の棚をタップしても閉じられます。ドラッグで見回し、ピンチまたはホイールで画角を調整します。「鑑賞」で操作パネルを隠せます。スマホでは下のメニューから間取りや階を選べます。</p><p>掲載写真・図面を参考にした近似モデルです。窓の寸法や仕上げは推定を含みます。日射は相模台3丁目の選択日時（日本時間）の太陽位置と、図面から推定した方位で計算しています。室内の反射光や周辺の建物、植栽、眺望と影は近似表現です。</p><a href="https://www.arthousing.net/bk/52193/" target="_blank" rel="noopener">アートハウジング ↗</a><a href="https://www.rehouse.co.jp/buy/kodate/bkdetail/F80BGB59/" target="_blank" rel="noopener">三井のリハウス掲載写真 ↗</a></div></details>
 </section>
 <aside id="map-panel" hidden aria-label="間取り図">
   <div class="panel-head"><span>間取り図</span><div class="panel-actions"><a id="plan-link" href="floor-plan.jpg" target="_blank" rel="noopener">原図 ↗</a><button type="button" data-close-sheet aria-label="間取り図を閉じる">閉じる</button></div></div>
@@ -181,10 +181,10 @@ document.querySelector('#unlock').onsubmit=async e=>{
   entry.close();
   entry.remove();
   window.sagamidaiLoading.begin();
-  for(const path of ['three.min.js','reflector.js','finishes.js','pbr-maps.js','neighborhood.js','detailing.js','film.js','daylight.js','optimize.js','viewer.js']){
+  for(const path of ['three.min.js','reflector.js','finishes.js','pbr-maps.js','neighborhood.js','detailing.js','film.js','daylight.js','optimize.js','entry.js','viewer.js']){
     const el=document.createElement('script');
     el.async=false;
-    el.src='viewer/'+path+'?v=20261214-joinery';
+    el.src='viewer/'+path+'?v=20261214-porch';
     document.head.append(el);
   }
 };
