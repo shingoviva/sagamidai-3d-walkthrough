@@ -16,6 +16,16 @@
 #loading-retry{margin:8px auto 0;color:#20342a;background:#f8f7ee;border:0;border-radius:8px;min-height:44px;padding:8px 16px;font:inherit}
 @keyframes loading-seek{from{transform:translateX(-30%)}to{transform:translateX(150%)}}
 @media(prefers-reduced-motion:reduce){#loading-track::after{animation:none;transform:translateX(55%)}}
+#entry::backdrop{background:radial-gradient(ellipse at 25% 0%,#486256,#243a31 56%,#152820)}
+#entry{background:transparent;color:#fbf8ef;border:0;width:min(310px,80vw);padding:16px;font:15px system-ui;text-align:center}
+#entry svg{color:#d5c6a3}
+#entry h1{font:500 29px serif;letter-spacing:.08em;margin:18px 0 4px;color:inherit}
+#entry p{font-size:12px;letter-spacing:.2em;margin:0 0 40px;color:#cee1d4}
+#entry label{display:block;text-align:left;font-size:13px;margin-bottom:8px;color:inherit}
+#entry input,#entry button{display:block;width:100%;box-sizing:border-box;border:1px solid #ffffff70;border-radius:12px;padding:12px;background:#ffffff0c;color:inherit;font:16px system-ui}
+#entry button{background:#f4efdf;color:#233d33;margin-top:14px;font-weight:600}
+#feedback{min-height:24px;margin-top:12px;font-size:14px}
+@media(max-height:490px){#entry svg,#entry p{display:none}#entry h1{margin:0 0 12px;font-size:23px}}
 </style>
 <script>
 window.sagamidaiLoading=(()=>{
@@ -46,10 +56,11 @@ window.sagamidaiLoading=(()=>{
     show(state,message);
     document.querySelector('#loading-retry').addEventListener('click',()=>location.reload());
   });
-  timeout=setTimeout(()=>{
+  const begin=()=>{timeout=setTimeout(()=>{
     if (state==='loading') show('slow','読み込みに時間がかかっています。');
-  },12000);
+  },12000);};
   return {
+    begin,
     ready(){
       clearTimeout(timeout);
       show('ready','');
@@ -58,11 +69,8 @@ window.sagamidaiLoading=(()=>{
   };
 })();
 </script>
-<link rel="stylesheet" href="viewer/viewer.css?v=20261210-doors">
-<script defer src="viewer/three.min.js"></script>
-<script defer src="viewer/house-data.js?v=20261210-doors"></script>
-<script defer src="viewer/reflector.js?v=20261210-doors"></script>
-<script defer src="viewer/viewer.js?v=20261210-doors"></script>
+<link rel="stylesheet" href="viewer/viewer.css?v=20261214-light">
+<script defer src="viewer/plan-lock.js?v=20261214-light"></script>
 </head>
 <body>
 <main id="view" aria-label="住宅の3D内覧" aria-busy="true"></main>
@@ -121,6 +129,56 @@ window.sagamidaiLoading=(()=>{
   <span class="controls-hint">ドラッグで見回す <span>·</span> 床を選んで移動</span>
 
 </footer>
+<dialog id="entry" aria-labelledby="entry-title">
+<form id="unlock">
+<svg width="46" height="44" viewBox="0 0 46 44" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 40V16L23 3l20 13v24H3Zm11 0V20l15-5v25m0-20h5v20M24 29v3"/></svg>
+<h1 id="entry-title">相模台3丁目</h1>
+<p>3D内覧</p>
+<label for="pass">パスワード</label>
+<input id="pass" type="password" required autocomplete="current-password" autocapitalize="none" spellcheck="false">
+<button>内覧を始める</button>
+<div id="feedback" role="status"></div>
+</form>
+</dialog>
+<script>
+const entry=document.querySelector('#entry');
+entry.showModal();
+entry.oncancel=e=>e.preventDefault();
+document.querySelector('#unlock').onsubmit=async e=>{
+  e.preventDefault();
+  const input=document.querySelector('#pass'),button=e.target.querySelector('button');
+  const status=document.querySelector('#feedback');
+  if(button.disabled) return;
+  if(!crypto.subtle||typeof planLock==='undefined'){
+    status.textContent='読み込めませんでした。HTTPSで再度開いてください。';
+    return;
+  }
+  button.disabled=true;
+  status.textContent='確認しています…';
+  try{
+    const data=Uint8Array.from(atob(planLock),c=>c.charCodeAt(0));
+    const material=await crypto.subtle.importKey('raw',new TextEncoder().encode(input.value),'PBKDF2',false,['deriveKey']);
+    const key=await crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt:data.slice(0,16),iterations:600000},material,{name:'AES-GCM',length:256},false,['decrypt']);
+    const decoded=await crypto.subtle.decrypt({name:'AES-GCM',iv:data.slice(16,28)},key,data.slice(28));
+    window.house=JSON.parse(new TextDecoder().decode(decoded));
+  }catch{
+    status.textContent='パスワードが違います。';
+    button.disabled=false;
+    input.select();
+    return;
+  }
+  input.value='';
+  entry.close();
+  entry.remove();
+  window.sagamidaiLoading.begin();
+  for(const path of ['three.min.js','reflector.js','viewer.js']){
+    const el=document.createElement('script');
+    el.async=false;
+    el.src='viewer/'+path+'?v=20261214-light';
+    document.head.append(el);
+  }
+};
+</script>
 <noscript><style>#loading-screen{display:none}</style>内覧ビューアにはJavaScriptが必要です。</noscript>
 </body>
 </html>
