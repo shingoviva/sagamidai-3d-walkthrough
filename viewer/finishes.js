@@ -4,7 +4,7 @@
 const finishes={
   wallpaper: {base:'#e5e2dc',rough:.82,map:'wall',size:[.39,.39],relief:.17},
   ceiling:   {base:'#e6e4df',rough:.86,map:'wall',size:[.50,.50],relief:.10},
-  flooring:  {base:'#dec9ac',rough:.38,map:'boards',size:[2.05,3.10],relief:.25,coat:.20,polish:.29},
+  flooring:  {base:'#dec9ac',rough:.34,map:'boards',size:[2.05,3.10],relief:.25,coat:.24,polish:.205},
   paleOak:   {base:'#c3a27d',rough:.46,map:'veneer',size:[1.12,2.2],relief:.09,coat:.11,polish:.36},
   stair:     {base:'#d1b594',rough:.42,map:'veneer',size:[1.2,1.9],relief:.08,coat:.16,polish:.32},
   walnut:    {base:'#624937',rough:.44,map:'veneer',size:[1.04,2.1],relief:.09,coat:.16,polish:.29},
@@ -22,7 +22,7 @@ const finishes={
   stainless: {base:'#c4c5c6',metal:1,rough:.31,map:'steel',size:[.47,.47],relief:.47},
   aluminum:  {base:'#e8eaea',metal:1,rough:.33},
   chrome:    {base:'#c8c8c7',metal:1,rough:.15},
-  glazing:   {base:'#e8f2f5',rough:.07,ior:1.52,opacity:.092},
+  glazing:   {base:'#e8f2f5',rough:.055,ior:1.52,opacity:.084},
   obscure:   {base:'#cbd4d5',rough:.54,ior:1.52,opacity:.61},
   acrylic:   {base:'#ece1cd',rough:.56,ior:1.49,opacity:.83},
   screen:    {base:'#e8dfcd',rough:.91,opacity:.82},

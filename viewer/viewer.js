@@ -108,13 +108,25 @@ function finish(name,options={}){
     reflective.add(mat);
     if(!f.metal) mat.envMapIntensity=f.opacity ? .54 : .32;
   }
+  if(name==='glazing') mat.envMapIntensity=.92;
   if(!f.opacity) roomShading(mat,name==='wallpaper');
   else if(f.ior){
-    // Preserve transparency at normal incidence, increase reflection near grazing angles.
+    const clear=name==='glazing';
+    mat.customProgramCacheKey=()=>clear?'clear-sheet':'diffusing-sheet';
     mat.onBeforeCompile=shader=>{
       shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
         float grazing=pow(1.0-clamp(abs(dot(normal,normalize(vViewPosition))),0.,1.),5.);
-        diffuseColor.a=mix(diffuseColor.a,1.,grazing);
+        ${clear?`
+          // Unpolarized two-interface approximation. Three's specular term
+          // already includes Fresnel; compensate for straight-alpha blending.
+          float front=.04258+.95742*grazing;
+          float sheet=2.*front/(1.+front);
+          float coverage=max(diffuseColor.a,sheet);
+          vec3 reflection=reflectedLight.indirectSpecular*(2./(1.+front))
+                         +reflectedLight.directSpecular;
+          outgoingLight=(reflection+.009*reflectedLight.indirectDiffuse)/coverage;
+          diffuseColor.a=coverage;
+        `:`diffuseColor.a=mix(diffuseColor.a,1.,grazing);`}
         #include <opaque_fragment>
       `);
     };
@@ -395,7 +407,17 @@ function roomShading(mat, baseboard = false) {
         #include <roughnessmap_fragment>
         float strip=floor(vHousePosition.x/0.128);
         float variation=fract(sin(101.37*strip+3.7)*327.37);
-        roughnessFactor=clamp(roughnessFactor+(variation-.5)*.055,.22,.64);
+        roughnessFactor=clamp(roughnessFactor+(variation-.5)*.045,.25,.60);
+      `).replace('#include <lights_physical_fragment>',`
+        #include <lights_physical_fragment>
+        #ifdef USE_CLEARCOAT
+          material.clearcoatRoughness=clamp(material.clearcoatRoughness+.24*(roughnessFactor-.34),.17,.39);
+        #endif
+      `).replace('#include <opaque_fragment>',`
+        // Soft room reflections on the sealed boards, without boosting diffuse sky.
+        float edgeView=1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.);
+        outgoingLight+=reflectedLight.indirectSpecular*(.54+.38*edgeView);
+        #include <opaque_fragment>
       `);
     }
     shader.uniforms.surfaceContrast={value:finishes[mat.name]?.contrast??1};

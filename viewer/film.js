@@ -67,18 +67,39 @@ function filmPipeline(){
     uniform sampler2D halo;uniform float exposure,sharp;
     void main(){
       vec3 c=texture2D(src,v).rgb;
-      vec3 n=(texture2D(src,v+vec2(pixel.x,0.)).rgb+texture2D(src,v-vec2(pixel.x,0.)).rgb+
-        texture2D(src,v+vec2(0.,pixel.y)).rgb+texture2D(src,v-vec2(0.,pixel.y)).rgb)*.25;
+      vec2 dx=vec2(pixel.x,0.),dy=vec2(0.,pixel.y);
+      vec3 r=texture2D(src,v+dx).rgb,l=texture2D(src,v-dx).rgb;
+      vec3 u=texture2D(src,v+dy).rgb,d=texture2D(src,v-dy).rgb;
+      vec3 n=(r+l+u+d)*.25;
+      // Edge-directed resolve in linear light. Avoid sharpening silhouettes.
+      const vec3 lum=vec3(.2126,.7152,.0722);
+      vec4 y=vec4(dot(l,lum),dot(r,lum),dot(u,lum),dot(d,lum));
+      float mid=dot(c,lum);
+      float hi=max(mid,max(max(y.x,y.y),max(y.z,y.w)));
+      float lo=min(mid,min(min(y.x,y.y),min(y.z,y.w)));
+      float edge=smoothstep(.14,.48,(hi-lo)/(.035+hi));
+      if(edge>.01){
+        vec2 tangent=vec2(y.w-y.z,y.y-y.x);
+        tangent/=max(max(abs(tangent.x),abs(tangent.y)),.001);
+        vec2 delta=tangent*pixel*.68;
+        vec3 along=(texture2D(src,v+delta).rgb+texture2D(src,v-delta).rgb)*.5;
+        float kink=clamp(abs(mid-dot(n,lum))/max(hi-lo,.001),0.,1.);
+        // One-pixel rails and wires can have equal opposing neighbors,
+        // leaving the gradient undefined. Resolve their coverage gently.
+        float thin=smoothstep(.32,.54,kink);
+        c=mix(c,along,edge*(.30+.52*kink));
+        c=mix(c,n,edge*(.115+.22*thin));
+      }
       vec3 bound=.11*c+vec3(.002);
-      c+=clamp((c-n)*sharp,-bound,bound);
+      c+=clamp((c-n)*sharp*(1.-edge),-bound,bound);
       vec3 b=vec3(0.);
       for(int i=-2;i<=2;i++)for(int j=-2;j<=2;j++){
         vec2 p=vec2(float(i),float(j));
         b+=texture2D(halo,v+pixel*5.*p).rgb*exp(-.47*dot(p,p));
       }
       c+=b*.008;
-      float l=dot(c,vec3(.2126,.7152,.0722));
-      c*=mix(vec3(.974,.995,1.032),vec3(1.018,1.,.981),smoothstep(.04,.86,l));
+      float brightness=dot(c,lum);
+      c*=mix(vec3(.974,.995,1.032),vec3(1.018,1.,.981),smoothstep(.04,.86,brightness));
       gl_FragColor=vec4(c*exposure,1.);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
