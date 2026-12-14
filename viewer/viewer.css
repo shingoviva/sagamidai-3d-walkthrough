@@ -199,3 +199,21 @@ header {gap:clamp(10px,3vw,26px)}
 .quality-label{display:flex;align-items:center;justify-content:space-between;font-size:12px;font-weight:600;padding-left:3px}
 .quality-label select{width:56%;font-weight:500}
 @media(min-width:661px) and (max-height:430px){#controls{max-height:calc(100dvh - 95px);overflow:auto}}
+
+#show-frames {font-size:13px;color:var(--ink);min-height:36px}
+#frames {margin:0;border:0;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);background:#17211e;width:100%;max-width:none;height:100dvh;max-height:none}
+#frames[open] {display:grid;grid-template-rows:minmax(0,1fr) auto}
+#frames>div {position:relative;display:grid;place-items:center;min-height:0}
+#frames #view {position:relative;inset:auto;transform:none;pointer-events:none}
+#frames nav {display:flex;gap:6px;padding:10px;justify-content:center;align-items:center}
+#frames nav>* {min-height:44px;background:#f6f4ed;color:#203c32;border:none;border-radius:12px;padding:0 10px}
+#frames select {width:230px;min-width:0;font-size:16px}
+#frames button {flex:none;min-width:44px;font-size:14px}
+#frames button[data-step] {font-size:26px;background:#32463f;color:white}
+#frames[open] {grid-template-columns:minmax(0,1fr)}
+#frames>div {min-width:0;overflow:hidden}
+@media(max-width:480px) and (orientation:portrait){
+  #frames nav {display:grid;grid-template-columns:44px minmax(0,1fr) 44px;padding:10px 14px}
+  #frames select {width:100%}
+  #frames [data-return] {grid-column:1/-1;background:transparent;color:white}
+}

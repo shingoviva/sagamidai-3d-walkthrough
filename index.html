@@ -69,11 +69,20 @@ window.sagamidaiLoading=(()=>{
   };
 })();
 </script>
-<link rel="stylesheet" href="viewer/viewer.css?v=20261215-sink">
-<script defer src="viewer/plan-lock.js?v=20261215-sink"></script>
+<link rel="stylesheet" href="viewer/viewer.css?v=20261215-frames">
+<script defer src="viewer/plan-lock.js?v=20261215-frames"></script>
 </head>
 <body>
 <main id="view" aria-label="住宅の3D内覧" aria-busy="true"></main>
+<dialog id="frames" aria-label="掲載写真の構図を3Dで再現">
+  <div></div>
+  <nav aria-label="写真の構図">
+    <button data-step="-1" aria-label="前の構図">‹</button>
+    <select aria-label="再現する構図"></select>
+    <button data-step="1" aria-label="次の構図">›</button>
+    <button data-return>内覧に戻る</button>
+  </nav>
+</dialog>
 <div id="loading-screen">
   <div>
     <strong>相模台3丁目</strong>
@@ -108,6 +117,7 @@ window.sagamidaiLoading=(()=>{
     <label><span>移動先</span><select id="room" aria-label="移動先"></select></label>
     <label><span>日当たり</span><select id="light" aria-label="日当たり"><option value="morning">朝 8:30</option><option value="noon" selected>正午</option><option value="late">午後 15:30</option><option value="cloud">曇り</option><option value="custom" hidden>指定時刻</option></select></label>
   </div>
+  <button id="show-frames" aria-haspopup="dialog">掲載写真の構図で見る</button>
   <details id="sun-panel">
     <summary>日照と周辺環境 <span id="sun-summary"></span></summary>
     <div>
@@ -181,10 +191,10 @@ document.querySelector('#unlock').onsubmit=async e=>{
   entry.close();
   entry.remove();
   window.sagamidaiLoading.begin();
-  for(const path of ['three.min.js','reflector.js','finishes.js','pbr-maps.js','neighborhood.js','detailing.js','film.js','daylight.js','optimize.js','entry.js','wetroom.js','sink.js','viewer.js']){
+  for(const path of ['three.min.js','reflector.js','finishes.js','pbr-maps.js','neighborhood.js','detailing.js','film.js','daylight.js','optimize.js','entry.js','wetroom.js','sink.js','framing.js','viewer.js']){
     const el=document.createElement('script');
     el.async=false;
-    el.src='viewer/'+path+'?v=20261215-sink';
+    el.src='viewer/'+path+'?v=20261215-frames';
     document.head.append(el);
   }
 };

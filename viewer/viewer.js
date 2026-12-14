@@ -3,6 +3,10 @@
 const view = document.querySelector('#view');
 const unit = 0.03832;
 const rise = 2.7;
+// In the oblique LDK photograph the right sash meets the skirting.
+// Correct the plan before building openings, light portals and mesh screens.
+const livingSash=house.windows[0].find(([axis,line,start])=>axis==='v'&&line===146&&start===197);
+if(livingSash)livingSash[4]=.06;
 const flights = [[135,85],[135,77]];
 const ceiling = 2.43;
 const eye = 1.21;
@@ -993,6 +997,16 @@ wallSpan('h',85,94.275,122.725,rise+1.02,rise+1.065,mats.trim,3.45);
 wallHit(1,'h',85,96,121);
 box(1.6,109,21,129.5,rise,rise+0.085,mats.wood);
 box(1.5,108.6,21,109.5,rise,rise+0.09,mats.trim);
+// Recessed tokonoma, raised deck, transom cupboard and contrasting post.
+box(1.5,109,21.9,129.4,rise+1.865,rise+1.91,mats.trim);
+box(1.6,109.2,21.6,129.4,rise+2.31,rise+ceiling,mats.wall);
+box(1.6,109,21.6,129.4,rise+2.27,rise+2.31,mats.trim);
+box(1.5,109,2.5,129.3,rise+.085,rise+2.27,mats.trim);
+box(20.95,108.1,23,130,rise,rise+2.31,mats.trim);
+box(2.5,109.1,12,109.65,rise+1.91,rise+2.27,mats.white);
+box(2.5,128.1,21,129.3,rise+.085,rise+2.27,mats.wood);
+box(10.13,109,10.67,109.12,rise+2.067,rise+2.091,mats.trim);
+box(23,108.9,70.8,109.5,rise+2.27,rise+2.31,mats.trim);
 collisions[1].push([0,109,22,131]);
 const stairTrim=finish('rail');
 const stairRiser=finish('stair');
@@ -1090,6 +1104,7 @@ for (let f=0;f<flights.length;f++) {
 // Fittings and finishes observed in the listing photos.
 box(0,0,146,191,3*rise,3*rise+0.15,mats.roof);
 const cabinetStone=mats.cabinet;
+cabinetStone.color.multiplyScalar(1.36);
 const worktop=finish('counter');
 const hood=finish('hood');
 worktop.userData.bevel=0.0015;
@@ -1104,7 +1119,7 @@ box(24.75,130.2,68.3,134.22,1.095,1.138,treadFinish);
 collisions[0].push([1,111.4,66.5,132],[25,130.8,68,133.2],[3,63,69,79]);
 box(4,114,26,129,0.905,0.925,mats.frame);
 // Separate recessed carcass, drawer fronts and two frosted inset doors.
-const pantryFront=finish('greyPanel',{color:'#93908b'});
+const pantryFront=finish('greyPanel',{color:'#b9b7b2'});
 pantryFront.userData.bevel=.0016;
 const pantryEdge=finish('aluminum');
 const pantryGlass=finish('obscure',{color:'#dadbd6',opacity:.87,roughness:.43});
@@ -1133,7 +1148,11 @@ for(const [x,z] of [[4,75.48],[19.8,76.12]]){
   for(const y of [.884,1.829])box(x+.36,z-.11,x+15.84,z+.4,y,y+.019,pantryEdge);
 }
 box(3,111,30,128,1.61,1.74,hood);
-box(7,111.4,25,120,1.743,2.415,hood);
+box(7,111.4,25,120,1.74,2.415,hood);
+box(3.2,110.94,29.8,111,1.613,1.628,pantryEdge);
+box(4.4,112,28.6,127,1.597,1.61,mats.frame);
+box(5,112.7,28,126.3,1.593,1.601,hood);
+for(let i=0;i<5;i++)box(5+i*1.3,110.88,5.87+i*1.3,111,1.65,1.664,mats.frame,false);
 for (const y of [0.31,0.57]) {
   box(3,111.62,64,111.96,y,y+0.016,mats.frame);
 }
@@ -1148,7 +1167,7 @@ for(const [f,x,z] of [[0,48,165],[0,105,221],[0,48,88],[0,26,227],[0,108,24],[0,
 const shoeOak=finish('paleOak');
 shoeOak.userData.bevel=0.002;
 const walnut=finish('walnut');
-const closetBack=material('#ece7dd');
+const closetBack=material('#faf8f1',{emissive:'#fff6e1',emissiveIntensity:.16});
 const porcelain=finish('ceramic');
 const metal=finish('chrome');
 metal.userData.bevel=0.003;
@@ -1566,7 +1585,7 @@ function closet(f,dir,front,a,b,back,style) {
   const rear=back+Math.sign(front-back)*inset;
   if(!buried)side(a+1.32,b-1.32,rear-.5,rear+.5,.017,2.032,closetBack);
   side(a+1.4,b-1.4,lo+0.25,hi-0.25,1.72,1.76,closetBack);
-  side(a+1.4,b-1.4,lo+0.3,hi-0.3,0.018,0.041,framing);
+  side(a+1.4,b-1.4,lo+0.3,hi-0.3,0.018,0.041,style==='wardrobe'?mats.wood:framing);
   const direction=front>back?1:-1;
   const center=(a+b)/2;
   const label=style==='wardrobe'?'クローゼットの扉':'押し入れの扉';
@@ -1585,7 +1604,12 @@ function closet(f,dir,front,a,b,back,style) {
     right.partner=left;
     if (style==='wardrobe') {
       const rod=(front+back)/2;
-      side(a+1.5,b-1.5,rod-0.27,rod+0.27,1.58,1.604,metal);
+      const rail=(at,r,len)=>spindle(scene,metal,(dir==='h'?at:rod)*unit,y+1.59,
+        (dir==='h'?rod:at)*unit,r,len,dir==='h'?'x':'z');
+      rail(center,.0125,(b-a-2.7)*unit);
+      for(const end of [a+1.52,b-1.52])rail(end,.026,.014);
+      for(const edge of [a+1.35,b-1.47])
+        side(edge,edge+.12,lo+1,hi-1,.041,2.028,closetBack);
     } else side(a+1.45,b-1.4,lo+0.31,hi-0.31,0.82,0.86,closetBack);
   }
   collisions[f].push(dir==='h'?[a,lo,b,hi]:[lo,a,hi,b]);
@@ -2488,7 +2512,7 @@ function installControls() {
   });
   document.querySelector('#mobile-view').addEventListener('click',()=>showViewOnly(true));
   window.addEventListener('keydown',event=>{
-    if (event.key!=='Escape') return;
+    if (framed||event.key!=='Escape') return;
     if (document.body.classList.contains('view-only')) showViewOnly(false);
     else dismissMobilePanel();
   });
@@ -2542,7 +2566,7 @@ function installControls() {
     setFov(camera.fov+THREE.MathUtils.clamp(event.deltaY,-100,100)*0.045);
   },{passive:false});
   window.addEventListener('keydown', event=>{
-    if (!/^(Key[WASD]|Arrow(Up|Left|Down|Right))$/.test(event.code) ||
+    if (framed||!/^(Key[WASD]|Arrow(Up|Left|Down|Right))$/.test(event.code) ||
         /SELECT|BUTTON|SUMMARY|INPUT/.test(event.target.tagName)) return;
     event.preventDefault();
     route=[]; autoStair=null;
@@ -2740,8 +2764,13 @@ function start() {
     const deg=THREE.MathUtils.radToDeg;
     const zoom=Math.tan(rad(camera.fov)/2)/Math.tan(rad(baseFov)/2);
     camera.aspect=width/height;
-    baseFov=THREE.MathUtils.clamp(deg(2*Math.atan(Math.tan(rad(90)/2)/camera.aspect)),38,88);
-    setFov(deg(2*Math.atan(Math.tan(rad(baseFov)/2)*zoom)));
+    if(framed){
+      camera.fov=framed.fov;
+      camera.setViewOffset(camera.aspect,1,0,.5-framed.horizon,camera.aspect,1);
+    }else{
+      baseFov=THREE.MathUtils.clamp(deg(2*Math.atan(Math.tan(rad(90)/2)/camera.aspect)),38,88);
+      setFov(deg(2*Math.atan(Math.tan(rad(baseFov)/2)*zoom)));
+    }
     const preset=profiles[quality];
     // Fit the device once per viewport, never lower resolution during motion.
     const ratio=Math.min(window.devicePixelRatio,preset.dpr,Math.sqrt(preset.limit/(width*height)));
@@ -2756,6 +2785,7 @@ function start() {
   });
   new ResizeObserver(resize).observe(view);
   resize();
+  installFrames(resize);
   installControls();
   installSunControls();
   selectSolarFilter(0);
@@ -2768,12 +2798,14 @@ function start() {
   let previousFrame="",probeAfter=0,lastProbe=-Infinity;
   renderer.setAnimationLoop(now=>{
     const dt=Math.min((now-last)/1000,0.04);
-    lookStep(dt);
-    if (route.length||autoStair) followRoute(dt); else move(dt);
-    if (!mapPanel.hidden) drawMap();
+    if(!framed){
+      lookStep(dt);
+      if (route.length||autoStair) followRoute(dt); else move(dt);
+      if (!mapPanel.hidden) drawMap();
+    }
     last=now;
     const frame=[camera.position.x,camera.position.y,camera.position.z,yaw,pitch,camera.fov,camera.aspect].join(',');
-    const animated=advanceDoors(dt);
+    const animated=!framed&&advanceDoors(dt);
     if(dirtyContacts)refreshContacts();
     if (animated) {
       reflectionRevision++;
