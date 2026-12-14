@@ -3,6 +3,7 @@
 const view = document.querySelector('#view');
 const unit = 0.03832;
 const rise = 2.7;
+const flights = [[135,85],[135,77]];
 const ceiling = 2.43;
 const eye = 1.21;
 const scene = new THREE.Scene();
@@ -635,6 +636,14 @@ function addWall(f,[x1,z1,x2,z2]) {
       wallSpan(dir,fixed+sign*1.55,a,b,base+bottom,base+top,mats.exterior,0.4);
     }
   };
+  // The continuous hall wall meets the inclined stair cheek at the landing.
+  // Keep its full footprint for collision and the fallback plan, but leave
+  // the space above the handrail open.
+  if(f===0&&dir==='v'&&fixed===121&&end===flights[0][0]){
+    fill(start,flights[0][1],0,ceiling);
+    wallHit(f,dir,fixed,start,end);
+    return;
+  }
   // Guard the open stairwell on three sides, keeping the view down to the hall.
   if(f===1&&((dir==='v'&&start===85&&end===135)||(dir==='h'&&fixed===135))){
     const a=start-(dir==='h'?1.5:0),b=end+(dir==='h'?1.5:0);
@@ -712,7 +721,6 @@ wallHit(1,'h',85,96,121);
 box(1.6,109,21,129.5,rise,rise+0.085,mats.wood);
 box(1.5,108.6,21,109.5,rise,rise+0.09,mats.trim);
 collisions[1].push([0,109,22,131]);
-const flights = [[135,85],[135,77]];
 const stairTrim=finish('rail');
 const stairRiser=finish('stair');
 
@@ -754,7 +762,7 @@ for (let f=0;f<flights.length;f++) {
     const near=start-stepZ*i;
     const far=near-stepZ;
     const top=base+(i+1)*stepY;
-    const tread=box(122,far+0.02,145,near+0.17,top-0.036,top,treadFinish);
+    const tread=box(122,i===steps-1?end:far+0.02,145,near+0.17,top-0.036,top,treadFinish);
     tread.userData.flight=f;
     stairTargets.push(tread);
     const riser=box(122.04,near-0.53,144.96,near-0.16,top-stepY-0.015,top-0.036,stairRiser);
@@ -764,8 +772,8 @@ for (let f=0;f<flights.length;f++) {
   const low=[base+0.95,start-3];
   const high=[stepSurface(end+8)+0.87,end+8];
   if (f===0) {
-    // Visible white triangular cheek and enclosed sloped underside.
-    stairSide(120.25,122,[[86,base],[135,base],[86,base+2.62]],mats.wall);
+    // Match the hall face at x=119.5 and carry the plinth to the first riser.
+    stairSide(119.5,122.10,[[end,base],[start,base],[start,base+.11],[end,base+2.655]],mats.wall);
     stairSide(122,145.4,[[start-1,base+0.023],[end,base+2.62],
                          [end,base+2.44],[start-1,base]],mats.ceiling);
     stairBeam(121.1,[base+0.15,start-0.6],[base+2.61,end+1],0.088,0.076,stairTrim);
@@ -774,8 +782,7 @@ for (let f=0;f<flights.length;f++) {
       const postTop=THREE.MathUtils.lerp(low[0],high[0],(low[1]-z)/(low[1]-high[1]));
       box(120.55,z-0.37,121.55,z+0.37,stepSurface(z)+0.034,postTop,stairTrim);
     }
-    // This wall follows the cheek below the walking surface; the stairs stay navigable.
-    wallHit(f,'v',121,86,133);
+
   } else {
     stairSide(122,145.4,[[start-1,base+0.025],[end,base+2.61],
                          [end,base+2.44],[start-1,base]],mats.ceiling);

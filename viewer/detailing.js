@@ -17,6 +17,12 @@ function addProfiles(positions,indices,f){
       runs.get(key).push(alongX?[x,u]:[z,w]);
     }
   }
+  // Merge the stair skirting with the storage return in one unbroken run.
+  if(f===0){
+    const key=[0,119.5*unit,-1,0].join('/');
+    if(!runs.has(key))runs.set(key,[]);
+    runs.get(key).push([flights[0][1]*unit,flights[0][0]*unit]);
+  }
   const group=new THREE.Group();
   scene.add(group);
   const wood=finish('paleOak'),cap=finish('rail');
