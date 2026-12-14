@@ -274,21 +274,16 @@ function buildTransport(f){
     const v=(n+0.5)/12-1,r=Math.sqrt(1-v*v),angle=n*2.399963;
     dirs.push([0.115*r*Math.cos(angle)/sx,0.115*v/sy,0.115*r*Math.sin(angle)/sz]);
   }
-  // Short-range occlusion, independent of the time of day.
+  // Diffuse transport uses the room finishes in linear color space.
   const reflectance=key=>new THREE.Color(finishes[key].base).toArray();
   const albedos={wall:reflectance('wallpaper'),ceiling:reflectance('ceiling'),wood:reflectance('flooring'),
     tile:reflectance('wetFloor'),tatami:reflectance('reed'),panel:reflectance('greyPanel'),door:reflectance('walnut')};
   const faces=[];
   for(let k=0;k<air.length;k++){
     const i=air[k],x=points[3*k],y=points[3*k+1],z=points[3*k+2];
-    let proximity=0;
-    for(const [dx,dy,dz] of dirs){
-      const hit=ray(x,y,z,dx,dy,dz,false);
-      links.push(hit);
-      const u=hit%giW-x,v=Math.floor(hit/giW)%giD-z,w=Math.floor(hit/giLayer)-y;
-      proximity+=1/(1+0.45*(u*u+v*v+w*w));
-    }
-    giBytes[4*(f*giSize+i)+3]=Math.round(255*proximity/dirs.length);
+    for(const [dx,dy,dz] of dirs) links.push(ray(x,y,z,dx,dy,dz,false));
+    // Alpha is a validity weight. Solid cells have no lighting sample.
+    giBytes[4*(f*giSize+i)+3]=255;
     for(const [offset,nx,ny,nz] of [[-1,1,0,0],[1,-1,0,0],[-giW,0,0,1],[giW,0,0,-1],[-giLayer,0,1,0],[giLayer,0,-1,0]]){
       const kind=solid[i+offset]??1;
       if(kind&&kind<3){
@@ -306,14 +301,6 @@ function buildTransport(f){
   for(let k=0;k<air.length;k++) for(let n=0;n<6;n++){
     const i=air[k],j=i+offsets[n];
     neighbors[k*6+n]=solid[j]===0?j:i;
-  }
-  const proximity=new Uint8Array(giSize);
-  for(const i of air) proximity[i]=giBytes[4*(f*giSize+i)+3];
-  for(let k=0;k<air.length;k++){
-    const i=air[k];
-    let total=proximity[i]*6;
-    for(let n=0;n<6;n++) total+=proximity[neighbors[k*6+n]];
-    giBytes[4*(f*giSize+i)+3]=Math.round(total/12);
   }
   const source=new Float32Array(giSize*3),scatter=new Float32Array(source.length),sum=new Float32Array(source.length);
   const hits=Uint16Array.from(links);
@@ -389,12 +376,14 @@ uniform float houseBounce;
 uniform vec3 houseTint;
 uniform sampler2D atlas;
 uniform sampler2D giField;
-vec4 sampleGI(vec3 p,vec3 n,float level){
+vec3 sampleGI(vec3 p,vec3 n,float level){
   vec3 probe=p+n*0.21;
   vec2 plan=clamp(probe.xz/0.03832/vec2(146.,255.)*vec2(30.,52.),vec2(0.),vec2(30.,52.));
   float y=clamp((probe.y-level*2.7)*12./2.43-0.5,0.,11.);
   vec2 uv=(plan+vec2(0.5,0.5+(floor(y)+12.*clamp(level,0.,2.))*53.))/vec2(31.,1908.);
-  return mix(texture2D(giField,uv),texture2D(giField,uv+vec2(0.,1./36.)),fract(y));
+  vec4 field=mix(texture2D(giField,uv),texture2D(giField,uv+vec2(0.,1./36.)),fract(y));
+  // Normalize only over valid air samples. Do not fade to black inside walls.
+  return field.rgb/max(0.08,field.a);
 }
 `+shader.fragmentShader;
     if (baseboard) shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>',`
@@ -415,10 +404,12 @@ float h=mod(vHousePosition.y+0.002,2.7);
 vec2 lookup=clamp(planPos+2.5,vec2(0.5),vec2(150.5,261.5));
 lookup.y+=clamp(level,0.0,2.0)*262.0;
 vec3 sampleLight=texture2D(atlas,lookup/vec2(151.0,786.0)).rgb;
-vec3 worldN=inverseTransformDirection(normal,viewMatrix);
+// Use the geometric normal for probe placement, not the fine wallpaper grain.
+vec3 worldN=normalize(cross(dFdx(vHousePosition),dFdy(vHousePosition)));
 vec3 faceAxis=abs(worldN);
 float contact=dot(sampleLight.gb,vec2(1.0)-faceAxis.xz);
-float ao=exp(-contact*0.37);
+// One continuous contact falloff, without voxel occlusion a second time.
+float ao=exp(-contact*0.26);
 float edgeY=min(h,abs(2.43-h));
 ao*=1.0-0.29*exp(-edgeY*10.0)*(1.0-faceAxis.y);
 if(h<0.01 && level==0.0){
@@ -430,12 +421,11 @@ if(h<0.01 && level==0.0){
 float sky=sampleLight.r;
 float daylightGain=houseBounce*sky;
 vec3 indirect=mix(houseTint,vec3(0.93,0.97,1.0),smoothstep(0.0,1.8,h));
-vec4 giBounce=sampleGI(vHousePosition,worldN,level);
-ao*=1.0-0.42*smoothstep(0.22,0.85,giBounce.a);
+vec3 giBounce=sampleGI(vHousePosition,worldN,level);
 // Feed irradiance to the material BRDF. The sun, metal reflections and
 // clearcoat keep their own directional response, independent of ambient AO.
 irradiance*=0.53+sky*0.54;
-irradiance+=PI*(indirect*(0.018+daylightGain*0.43)+houseTint*0.047*exp(-h*1.25)+giBounce.rgb*0.77);
+irradiance+=PI*(indirect*(0.018+daylightGain*0.43)+houseTint*0.047*exp(-h*1.25)+giBounce*0.77);
 #include <lights_fragment_end>
 reflectedLight.indirectDiffuse*=ao;
 reflectedLight.indirectSpecular*=mix(ao,1.0,0.42);
@@ -456,6 +446,8 @@ const mats = {
   pane:finish('glazing'),frost:finish('obscure'),
   shoji:finish('screen',{emissive:'#a0947b',emissiveIntensity:0.13})
 };
+// The wall union is closed. Only its far side should supply shadow depth.
+mats.wall.shadowSide=THREE.BackSide;
 
 // Micro-bevels catch highlights along timber, metal and worktop edges.
 function easedBox(w,h,d,r) {
@@ -855,14 +847,17 @@ for(const [f,x,z] of [[0,48,165],[0,105,221],[0,48,88],[0,26,227],[0,108,24],[0,
 }
 const shoeOak=finish('paleOak');
 shoeOak.userData.bevel=0.002;
-for(const [bottom,top] of [[0.12,0.98],[1.83,2.42]]){
-  box(1.6,198,10.5,233,bottom,top,shoeOak);
-  for(let i=0;i<3;i++){
-    const z=198+i*35/3;
-    box(10.5,z+0.075,11.04,z+35/3-0.075,bottom+0.01,top-0.01,shoeOak);
+// Full-height doors beside the open entry niche and continuous upper storage.
+for(const [start,end,bottom,top,count] of [[198,215.5,.12,1.82,2],[215.5,233,.12,.98,2],[198,233,1.83,2.42,4]]){
+  box(1.6,start,10.5,end,bottom,top,shoeOak);
+  const span=(end-start)/count;
+  for(let i=0;i<count;i++){
+    const z=start+i*span;
+    box(10.5,z+.046,11.04,z+span-.046,bottom+.005,top-.005,shoeOak);
   }
 }
-box(1.6,197.8,11.55,233.2,0.98,1.011,worktop);
+box(1.6,215.5,11.55,233.2,.98,1.011,treadFinish);
+box(1.6,215.47,10.5,215.92,1.01,1.83,shoeOak);
 collisions[0].push([1,198,11.5,233]);
 const walnut=finish('walnut');
 const closetBack=material('#ece7dd');
@@ -877,24 +872,58 @@ oval(50,121,0.718,0.067,0.004,0.067,mats.frame);
 oval(50,121,0.722,0.052,0.004,0.052,metal);
 pipe([[51,0.9,128],[51,1.06,128],[51,1.18,127],[51,1.2,123],[51,1.15,122]],0.015,metal);
 pipe([[51,1.01,128],[52,1.01,128],[53,1.09,128]],0.011,metal);
-for(const [x,z,r] of [[9,119,0.102],[21,119,0.102],[15,125,0.082]]){
-  const ring=new THREE.Mesh(new THREE.TorusGeometry(r,0.007,8,32),mats.frame);
-  ring.rotation.x=Math.PI/2;
-  ring.position.set(x*unit,0.944,z*unit);
-  scene.add(ring);
-  oval(x,z,0.937,r*0.58,0.014,r*0.58,hood);
-  for(let n=0;n<6;n++){
-    const spoke=box(-1.1,-0.09,1.1,0.09,0.935,0.963,mats.frame);
-    const theta=n*Math.PI/3;
-    spoke.rotation.y=-theta;
-    spoke.position.x=x*unit+Math.cos(theta)*r*0.87;
-    spoke.position.z=z*unit+Math.sin(theta)*r*0.87;
+// Recessed grill, paired push controls, vent slots and bent pan supports.
+const rangeParts=new THREE.Group();
+scene.add(rangeParts);
+rangeParts.position.set(15*unit,0,112*unit);
+function appliancePlate(x,y,z,w,h,d,mat,bevel=.002){
+  return fitting(rangeParts,easedBox(w,h,d,bevel),mat,x,y,z);
+}
+const stoveGlass=material('#282a2c',{roughness:.16,envMapIntensity:.56});
+appliancePlate(0,.757,-.019,.766,.204,.024,hood);
+appliancePlate(0,.748,-.035,.374,.149,.018,mats.frame);
+appliancePlate(0,.758,-.046,.333,.088,.007,stoveGlass,.001);
+appliancePlate(0,.693,-.056,.36,.026,.045,metal);
+for(const side of [-1,1]){
+  appliancePlate(side*.281,.752,-.036,.168,.131,.013,metal);
+  for(const offset of [-.039,.039]){
+    const x=side*.281+offset;
+    appliancePlate(x,.75,-.055,.071,.053,.031,hood,.005);
+    appliancePlate(x,.813,-.049,.065,.005,.008,mats.frame,.001);
+    appliancePlate(x,.814,-.055,.014,.009,.011,metal,.001);
   }
 }
+appliancePlate(0,.929,.621,.695,.009,.041,hood,.001);
+for(let i=-20;i<=20;i++) appliancePlate(i*.016,.934,.621,.007,.003,.033,mats.frame,.0005);
+for(const [x,z,r] of [[-.218,.217,.106],[.218,.217,.106],[0,.446,.087]]){
+  fitting(rangeParts,new THREE.TorusGeometry(r,.005,8,40),mats.frame,x,.933,z).rotation.x=Math.PI/2;
+  spindle(rangeParts,metal,x,.937,z,r*.61,.022);
+  spindle(rangeParts,mats.frame,x,.952,z,r*.48,.012);
+  spindle(rangeParts,hood,x,.961,z,r*.37,.007);
+  for(let n=0;n<6;n++){
+    const theta=n*Math.PI/3;
+    const path=[[.94,.934],[1.24,.936],[1.18,.95],[.9,.967],[.52,.967]]
+      .map(([d,h])=>[x+Math.cos(theta)*d*r,h,z+Math.sin(theta)*d*r]);
+    bentTube(rangeParts,mats.frame,path,.0042);
+  }
+}
+combineFittings(rangeParts);
 for(const x of [4,23,37,52]) box(x,111.55,x+0.23,112.1,0.04,0.86,mats.frame);
 for(const y of [0.318,0.578]) {
   box(4,78.28,61,78.57,y,y+0.013,metal);
   box(3,111.39,64,111.68,y,y+0.013,metal);
+}
+// Switch plate, monitor and room control on the LDK side of the partition.
+const controlsCase=finish('sheet');
+controlsCase.userData.bevel=.0035;
+for(const [x,w,h] of [[72.1,1.9,.125],[76.3,3.6,.184],[86.5,2.9,.127]]){
+  box(x-w/2,133.51,x+w/2,134.04,1.25-h/2,1.25+h/2,controlsCase);
+  if(w>2){
+    box(x-w*.37,134.04,x+w*.37,134.13,1.25,1.25+h*.37,stoveGlass);
+    box(x-w*.30,134.13,x+w*.30,134.15,1.255,1.25+h*.33,hood);
+    for(let n=0;n<3;n++) box(x-.69+n*.45,134.15,x-.65+n*.45,134.19,1.263,1.28,mats.frame);
+    for(let i=-1;i<2;i++) box(x+i*.68-.25,134.04,x+i*.68+.25,134.16,1.214,1.235,controlsCase);
+  }else box(x-.68,134.04,x+.68,134.15,1.217,1.284,porcelain);
 }
 const bathAccent=finish('bathPanel');
 const bathAluminum=finish('aluminum');
@@ -925,6 +954,104 @@ function oval(x,z,height,width,thickness,depth,mat) {
   mesh.castShadow=true;
   mesh.receiveShadow=true;
   scene.add(mesh);
+}
+
+// Dimensions in metres. Build curved fittings in local space so they stay
+// attached to the moving door leaf, including their picking surface.
+function fitting(parent,geometry,mat,x,y,z){
+  const mesh=new THREE.Mesh(geometry,mat);
+  mesh.position.set(x,y,z);
+  mesh.castShadow=mesh.receiveShadow=true;
+  parent.add(mesh);
+  return mesh;
+}
+function spindle(parent,mat,x,y,z,r,h,axis='y'){
+  const m=fitting(parent,new THREE.CylinderGeometry(r,r,h,20),mat,x,y,z);
+  if(axis==='z') m.rotation.x=Math.PI/2;
+  if(axis==='x') m.rotation.z=Math.PI/2;
+  return m;
+}
+function bentTube(parent,mat,points,radius){
+  const curve=new THREE.CatmullRomCurve3(points.map(v=>new THREE.Vector3(...v)));
+  return fitting(parent,new THREE.TubeGeometry(curve,20,radius,10,false),mat,0,0,0);
+}
+// A single draw per material for the many small, rigid parts in a fitting.
+function combineFittings(group,door){
+  const buffers=new Map();
+  for(const mesh of group.children){
+    mesh.updateMatrix();
+    const src=mesh.geometry,geo=src.index?src.toNonIndexed():src;
+    geo.applyMatrix4(mesh.matrix);
+    if(!buffers.has(mesh.material)) buffers.set(mesh.material,{position:[],normal:[],uv:[]});
+    const channels=buffers.get(mesh.material);
+    for(const name of Object.keys(channels)){
+      for(const v of geo.attributes[name].array) channels[name].push(v);
+    }
+    if(src!==geo) src.dispose();
+    geo.dispose();
+  }
+  group.clear();
+  for(const [mat,channels] of buffers){
+    const geo=new THREE.BufferGeometry();
+    for(const [name,values] of Object.entries(channels))
+      geo.setAttribute(name,new THREE.Float32BufferAttribute(values,name==='uv'?2:3));
+    const mesh=fitting(group,geo,mat,0,0,0);
+    if(door) mesh.userData.door=door;
+  }
+}
+function doorHardware(door,finish,level){
+  const {width,type,leaf,passage}=door;
+  const group=new THREE.Group();
+  leaf.add(group);
+  const w=width*unit;
+  group.position.y=level;
+  if(finish==='entrance'&&width>14){
+    const x=w-.075;
+    for(const side of [-1,1]){
+      for(const y of [.76,1.10,1.225]){
+        spindle(group,mats.frame,x,y,.026*side,.029,.021,'z');
+        if(y>1.2) spindle(group,metal,x,y,.038*side,.012,.006,'z');
+      }
+      bentTube(group,mats.frame,[[x,.76,.028*side],[x,.76,.074*side],[x,.79,.092*side],
+        [x,1.07,.092*side],[x,1.10,.074*side],[x,1.10,.028*side]],.013);
+    }
+    fitting(group,easedBox(.21,.052,.043,.005),mats.frame,.16,1.94,.041);
+    spindle(group,metal,.22,1.98,.052,.011,.036);
+    fitting(group,easedBox(.235,.012,.018,.002),mats.frame,.155,1.996,.052);
+  }else if(finish==='entrance'){
+    leaf.remove(group);
+    return;
+  }
+  else if(type==='hinge'&&passage){
+    const x=w-(finish==='glass' ? .022 : .061);
+    if(finish==='wood'){
+      for(const side of [-1,1]){
+        for(const u of [.076,w-.076]) fitting(group,easedBox(.009,1.78,.006,.001),jamb,u,1.023,.0205*side);
+        for(const h of [.133,1.913]) fitting(group,easedBox(w-.143,.009,.006,.001),jamb,w/2,h,.0205*side);
+      }
+    }
+    for(const side of [-1,1]){
+      const z=side*.024;
+      spindle(group,metal,x,.958,z,.027,.009,'z');
+      spindle(group,metal,x,.958,side*.042,.013,.034,'z');
+      fitting(group,easedBox(.117,.018,.023,.005),metal,x-.046,.958,side*.065);
+      if(door.enter) spindle(group,metal,x,.876,z,.018,.012,'z');
+    }
+  }else if(type==='slide'){
+    for(const side of [-1,1]){
+      const x=finish==='sash'?w-.021:w-.054;
+      const z=finish==='sash' ? .026 : .020;
+      fitting(group,easedBox(.028,.132,.005,.001),metal,x,.954,z*side);
+      fitting(group,easedBox(.018,.111,.003,.0007),mats.frame,x,.954,(z+.003)*side);
+    }
+  }else{
+    const side=Math.sign(-door.delta)||1;
+    const x=w-.034;
+    const z=finish==='bath' ? .016 : .021;
+    bentTube(group,metal,[[x,.89,side*z],[x,.895,side*.045],[x,.91,side*.053],
+        [x,1.015,side*.053],[x,1.03,side*.045],[x,1.035,side*z]],.005);
+  }
+  combineFittings(group,door);
 }
 
 // Openings traced from the two plan drawings. For hinged leaves, the pivot and
@@ -987,6 +1114,11 @@ function doorway(f, dir, fixed, start, end, options) {
     part(inset+jambWidth,width,0.022,1.995,mats.frame);
     part(inset,inset+jambWidth,0.16,1.86,mats.frost,0.40);
     for (const h of [0.026,1.86]) part(inset,inset+jambWidth,h,h+0.15,mats.frame);
+    if(width>14) part(width-.10,width+.23,.025,2.002,mats.frame,.47);
+    if(width>14) for(let n=1;n<=2;n++){
+      const u=inset+n*jambWidth/3;
+      part(u-.045,u+.045,.16,1.86,mats.frame,.64);
+    }
     if (width>14) for (let h=0.26;h<1.86;h+=0.12) {
       part(inset,inset+jambWidth,h,h+0.013,mats.frame,0.62);
     }
@@ -999,7 +1131,7 @@ function doorway(f, dir, fixed, start, end, options) {
   } else {
     part(0,width,0.026,1.995,finish==='white'?porcelain:doorWood);
   }
-  part(width-2.9,width-1.2,0.94,0.973,metal,1.8);
+  doorHardware(door,finish,level);
   if (type==='fold') {
     const panel=new THREE.Group();
     panel.position.x=width*unit;
@@ -1270,23 +1402,88 @@ for (const [f,x,z,width] of [[0,47,3,27],[1,98,3,17]]) {
   collisions[f].push([x-0.45,z,x+width+0.45,z+14]);
 }
 
-for (const [f,x,z] of [[0,108,6],[1,133,7]]) {
+// Horizontal contours in metres: height, half width/depth, centre, corner exponent.
+// Separate watertight profiles keep the pedestal, soft-close seat and cover distinct.
+function porcelainProfile(parent,rows,mat){
+  const pos=[],uv=[],idx=[],count=48;
+  const power=(t,k)=>Math.sign(t)*Math.pow(Math.abs(t),k);
+  for(const [j,[h,w,d,z,k=.85,tilt=0]] of rows.entries()){
+    for(let i=0;i<count;i++){
+      const t=2*Math.PI*i/count;
+      const a=power(Math.cos(t),k),b=power(Math.sin(t),k);
+      pos.push(a*w,h+tilt*b,z+b*d);
+      uv.push(a*w,z+b*d);
+      if(j){
+        const p=j*count+i,q=j*count+(i+1)%count;
+        idx.push(p-count,p,q,q,q-count,p-count);
+      }
+    }
+  }
+  const top=(rows.length-1)*count;
+  for(let i=1;i<count-1;i++) idx.push(0,i,i+1,top,top+i+1,top+i);
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+  g.setIndex(idx);g.computeVertexNormals();
+  fitting(parent,g,mat,0,0,0);
+}
+for(const [f,x,z] of [[0,108,6],[1,133,7]]){
   const y=f*rise;
-  box(x-4.2,z-3,x+4.2,z+2.4,y+0.36,y+0.74,porcelain);
-  oval(x,z+9,y+0.17,0.128,0.167,0.20,porcelain);
-  oval(x,z+9,y+0.34,0.175,0.128,0.261,porcelain);
-  // Seat rim, lid, tank cap, flush lever and paper holder.
-  oval(x,z+9.4,y+0.452,0.171,0.022,0.242,porcelain);
-  oval(x,z+9.4,y+0.478,0.169,0.012,0.241,bathWhite);
-  box(x-4.35,z-3.2,x+4.35,z+2.56,y+0.74,y+0.766,bathWhite);
-  box(x+4.15,z-2,x+4.53,z+0.65,y+0.675,y+0.694,metal);
-  pipe([[x,y+0.76,z-2],[x,y+0.859,z-2],[x,y+0.864,z],[x,y+0.835,z+0.2]],0.009,metal);
-  oval(x,z+0.25,y+0.768,0.042,0.002,0.026,metal);
-  const roll=new THREE.Mesh(new THREE.CylinderGeometry(0.047,0.047,0.112,24),mats.white);
-  roll.rotation.x=Math.PI/2;
-  roll.position.set((x+7.9)*unit,y+0.59,(z+11.5)*unit);
-  scene.add(roll);
-  box(x+7,z+9,x+9,z+14,y+0.64,y+0.681,porcelain);
+  // Compact downlight at the modeled ceiling lamp. Shadowing keeps illumination inside the WC.
+  const lamp=new THREE.SpotLight('#fff6ed',4.2,2.85,.82,.87,2);
+  lamp.position.set(x*unit,y+2.29,(f===0?24:26)*unit);
+  lamp.target.position.set(x*unit,y+.53,(z+7)*unit);
+  lamp.castShadow=true;
+  lamp.shadow.mapSize.set(256,256);
+  lamp.shadow.normalBias=.02;
+  lamp.shadow.bias=-.00052;
+  scene.add(lamp,lamp.target);
+  const assembly=new THREE.Group();
+  assembly.position.set(x*unit,y,z*unit);
+  scene.add(assembly);
+  porcelainProfile(assembly,[
+    [.001,.124,.231,.227,.64],[.009,.132,.239,.227,.64],[.027,.132,.239,.227,.64],
+    [.067,.126,.231,.224,.69],[.155,.127,.238,.233],[.218,.134,.247,.245],
+    [.26,.149,.262,.262],[.302,.164,.283,.28],[.347,.174,.291,.286],
+    [.38,.177,.297,.29],[.395,.172,.293,.29],[.40,.159,.287,.29]],porcelain);
+  porcelainProfile(assembly,[[.4,.163,.232,.357],[.406,.177,.241,.357],[.428,.175,.242,.357],
+    [.434,.164,.234,.357]],bathWhite);
+  porcelainProfile(assembly,[[.436,.178,.244,.355,.89,-.014],[.448,.182,.245,.355,.89,-.014],
+    [.464,.172,.24,.354,.86,-.017],[.471,.15,.216,.349,.86,-.017],[.477,.091,.148,.336,.87,-.018]],porcelain);
+  porcelainProfile(assembly,[[.17,.115,.08,.008,.46],[.33,.143,.108,.01,.48],
+    [.422,.168,.135,.024,.41],[.489,.17,.131,.02,.39],[.548,.161,.11,.003,.38],
+    [.711,.158,.106,.004,.33],[.738,.154,.105,.004,.33]],porcelain);
+  porcelainProfile(assembly,[[.74,.157,.105,.004,.39],[.759,.161,.107,.004,.44],
+    [.796,.156,.103,.004,.42,-.031],[.807,.145,.096,.004,.48,-.033],
+    [.796,.125,.084,.005,.56,-.029],[.767,.11,.071,.008,.65,-.012],
+    [.75,.05,.036,.018,.86],[.749,.019,.019,.019]],bathWhite);
+  spindle(assembly,metal,0,.75,.019,.017,.003);
+  bentTube(assembly,metal,[[0,.818,-.076],[0,.864,-.075],[0,.876,-.049],[0,.868,.004],[0,.854,.011]],.009);
+  spindle(assembly,metal,0,.852,.011,.012,.016);
+  fitting(assembly,easedBox(.294,.084,.122,.024),bathWhite,0,.448,.149);
+  spindle(assembly,porcelain,0,.475,.187,.022,.247,'x');
+  const wall=((f===0?116.5:144.5)-x)*unit;
+  const plate=(dx,h,d,w,t,l,mat)=>fitting(assembly,easedBox(w,t,l,.003),mat,wall-dx,h,d);
+  // Wall controls, paper holder and a towel ring, fitted to the side partition.
+  const panelZ=f===0 ? .42 : .333;
+  const panelY=f===0 ? .94 : .815;
+  plate(.012,panelY,panelZ,.024,.113,.208,bathWhite);
+  for(let j=0;j<2;j++)for(let i=0;i<5;i++)
+    plate(.027,panelY-.018+j*.039,panelZ+(i-2)*.036,.007,.03,.031,porcelain);
+  const paperZ=f===0 ? .54 : .56;
+  plate(.012,.636,paperZ,.024,.097,.158,mats.white);
+  for(const sign of [-1,1]) plate(.057,.636,paperZ+sign*.068,.108,.081,.012,bathWhite);
+  spindle(assembly,mats.white,wall-.066,.625,paperZ,.052,.119,'z');
+  plate(.063,.68,paperZ,.117,.009,.133,bathWhite).rotation.z=.13;
+  if(f===1){
+    spindle(assembly,metal,.258,1.34,-.114,.022,.036,'z');
+    fitting(assembly,new THREE.TorusGeometry(.076,.004,8,40),metal,.258,1.269,-.094);
+  }
+  if(f===0){
+    spindle(assembly,metal,wall-.017,1.41,.135,.022,.034,'x');
+    fitting(assembly,new THREE.TorusGeometry(.077,.004,8,40),metal,wall-.035,1.338,.135).rotation.y=Math.PI/2;
+  }
+  combineFittings(assembly);
   collisions[f].push([x-4.3,z-3,x+4.3,z+16]);
 }
 for (const x of [2,25,48,70]) box(x,1,x+0.65,108,rise+0.001,rise+0.008,mats.tatamiEdge,false);
